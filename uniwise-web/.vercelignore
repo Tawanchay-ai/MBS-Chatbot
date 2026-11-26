@@ -1,0 +1,6 @@
+scripts
+.env
+.env.*
+README.md
+out.sql
+.embed-cache.json

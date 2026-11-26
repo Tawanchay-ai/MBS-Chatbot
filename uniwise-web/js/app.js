@@ -1,0 +1,484 @@
+// UI: chat, sidebar, evidence pane. Talks to the data layer only through MbsAPI.ask().
+(() => {
+  const cfg = window.MBS_CONFIG;
+  const D = window.MBS_DATA;
+  const api = window.MbsAPI;
+  const MAX = cfg.maxQuestionLength;
+
+  const $ = id => document.getElementById(id);
+  const chat = $('chat'), evPane = $('evPane'), input = $('q'), send = $('send'), count = $('count');
+  const wide = window.matchMedia('(min-width: 1181px)');
+  // Kiosk mode for the exhibition booth: open /kiosk (or add ?kiosk to the URL).
+  const KIOSK = /^\/kiosk\/?$/.test(location.pathname) || new URLSearchParams(location.search).has('kiosk');
+
+  let messages = [];
+  let selected = null;
+  let busy = false;
+  let uid = 0;
+  let activeCat = null;
+
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // [E1] in an answer becomes a small numbered button that opens that source.
+  const citeHTML = html => html.replace(/\[E(\d+)\]/g,
+    (_, n) => `<button class="cite" type="button" data-cite="E${n}" aria-label="ดูแหล่งที่มาที่ ${n}">${n}</button>`);
+  const textToHTML = t => citeHTML(esc(t)).split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
+  const bodyHTML = a => a.html ? a.html : textToHTML(a.text || '');
+  const plainText = a => (a.text || '').replace(/\s*\[E\d+\]/g, '').trim();
+
+  // Plain Thai names for where an answer came from (shown to users instead of technical names).
+  const SOURCE_LABEL = {
+    document: 'คู่มือการเรียน', calendar: 'ปฏิทินการศึกษา', program: 'หลักสูตร', admission: 'การรับสมัคร',
+    internship: 'ฝึกงาน', advisor: 'อาจารย์ที่ปรึกษา', contact: 'ช่องทางติดต่อ',
+  };
+  const chipsHTML = a => `<span class="route ${a.route}">${D.ROUTE_LABEL[a.route] || a.route}</span>` +
+    (a.backends || []).filter(b => SOURCE_LABEL[b]).map(b => `<span class="backend">${SOURCE_LABEL[b]}</span>`).join('');
+
+  // Screen readers hear finished answers only (the chat itself is redrawn while text streams in).
+  const announce = text => { const el = $('srStatus'); el.textContent = ''; setTimeout(() => { el.textContent = text; }, 50); };
+
+  $('notice').textContent = cfg.notice;
+  $('appName').textContent = cfg.appName;
+  $('tagline').textContent = cfg.tagline;
+  document.title = cfg.appName;
+  count.textContent = `0/${MAX}`;
+
+  // ---------- Evidence ----------
+  function evidenceHTML(a) {
+    const gate = `<div class="gate ${a.gate.pass ? 'pass' : 'fail'}"><span><b>${a.gate.pass ? 'ตรวจแหล่งที่มาแล้ว' : 'ไม่พบแหล่งที่มา'}</b> · ${esc(a.gate.text)}</span></div>`;
+    const cards = (a.evidence || []).map((e, i) => `
+      <article class="ev-card" data-ref="${esc(e.ref || `E${i + 1}`)}">
+        <div class="ev-top">
+          <span class="ev-num">${(e.ref || `E${i + 1}`).replace('E', '')}</span>
+          <span class="ev-kind ${e.kind === 'doc' ? 'doc' : 'api'}">${e.kind === 'doc' ? 'คู่มือ' : 'ฐานข้อมูล'}</span>
+          <span class="ev-id">${esc(e.id)}</span>
+        </div>
+        <div class="ev-title">${esc(e.title)}</div>
+        ${e.snip ? `<p class="ev-snip">${a.html ? e.snip : esc(e.snip)}</p>` : ''}
+        ${e.json ? `<pre class="ev-json">${esc(e.json)}</pre>` : ''}
+        ${e.meta ? `<div class="ev-meta">${esc(e.meta)}</div>` : ''}
+      </article>`).join('');
+    return gate + (cards || '<p class="empty-ev">คำตอบนี้ไม่ได้ใช้ข้อมูลจากคู่มือหรือฐานข้อมูล</p>');
+  }
+
+  function renderEvidencePane() {
+    const m = messages.find(x => x.id === selected && x.role === 'bot');
+    evPane.innerHTML = m
+      ? `<p class="ev-q">${esc(m.question)}</p>` + evidenceHTML(m.data)
+      : '<p class="empty-ev">กดไอคอนหนังสือหรือตัวเลขในคำตอบ เพื่อดูว่าข้อมูลมาจากไหน</p>';
+  }
+
+  // Shows one message's sources (side pane on wide screens, under the answer otherwise)
+  // and, when ref is given, scrolls to and highlights that source.
+  function openEvidence(m, ref) {
+    if (wide.matches) {
+      selected = m.id;
+      chat.querySelectorAll('[data-ev]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.ev === m.id)));
+      renderEvidencePane();
+    } else {
+      m.inlineOpen = true;
+      const bubble = chat.querySelector(`.bubble[data-mid="${m.id}"]`);
+      if (bubble) bubble.querySelector('.ev-inline').classList.add('open');
+    }
+    if (!ref) return;
+    const scope = wide.matches ? evPane : chat.querySelector(`.bubble[data-mid="${m.id}"]`);
+    const card = scope && scope.querySelector(`.ev-card[data-ref="${ref}"]`);
+    if (card) {
+      card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      card.classList.remove('flash');
+      void card.offsetWidth;
+      card.classList.add('flash');
+    }
+  }
+
+  // ---------- Messages ----------
+  const AVATAR = '<div class="avatar" aria-hidden="true"><img src="/assets/mbs-logo.png" alt=""></div>';
+
+  // Lucide icons (lucide.dev, ISC license), inlined so the page needs no extra request.
+  const ICON_PATHS = {
+    evidence: '<path d="M12 21V7"/><path d="m16 12 2 2 4-4"/><path d="M22 6V4a1 1 0 0 0-1-1h-5a4 4 0 0 0-4 4 4 4 0 0 0-4-4H3a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h6a3 3 0 0 1 3 3 3 3 0 0 1 3-3h6a1 1 0 0 0 1-1v-1.3"/>',
+    copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    up: '<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>',
+    down: '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>',
+  };
+  const icon = name => `<svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
+
+  function botHTML(m) {
+    const a = m.data;
+    const n = (a.evidence || []).length;
+    const evTip = n ? `ดูแหล่งที่มา ${n} รายการ` : 'ดูผลการตรวจแหล่งที่มา';
+    // In kiosk mode (touch screen, no hover) each icon also shows a short text label.
+    const label = t => `<span class="btn-label">${t}</span>`;
+    return `
+      <div class="answer">
+        <div class="meta-row">${chipsHTML(a)}${m.sample ? '<span class="sample-tag">ตัวอย่างข้อความ</span>' : ''}</div>
+        ${bodyHTML(a)}
+      </div>
+      <div class="foot-row">
+        <div class="actions">
+          <button class="icon-btn ev-btn" type="button" data-ev="${m.id}" data-tip="${evTip}" aria-label="${evTip}" aria-pressed="${selected === m.id && wide.matches}">${icon('evidence')}${n ? `<span class="count-badge">${n}</span>` : ''}${label('ที่มา')}</button>
+          <button class="icon-btn" type="button" data-copy="${m.id}" data-tip="คัดลอก" aria-label="คัดลอกคำตอบ">${icon('copy')}${label('คัดลอก')}</button>
+          <button class="icon-btn fb" type="button" data-fb="up" data-id="${m.id}" data-tip="ตอบตรงคำถาม" aria-label="ตอบตรงคำถาม" aria-pressed="${m.fb === 'up'}">${icon('up')}${label('ตรง')}</button>
+          <button class="icon-btn fb" type="button" data-fb="down" data-id="${m.id}" data-tip="ตอบไม่ตรงคำถาม" aria-label="ตอบไม่ตรงคำถาม" aria-pressed="${m.fb === 'down'}">${icon('down')}${label('ไม่ตรง')}</button>
+        </div>
+        <span class="time">ตอบใน ${m.secs.toFixed(1)} วินาที</span>
+      </div>
+      <div class="ev-inline ${m.inlineOpen ? 'open' : ''}">${evidenceHTML(a)}</div>`;
+  }
+
+  function messageHTML(m) {
+    switch (m.role) {
+      case 'user':
+        return `<div class="msg user"><div class="bubble">${esc(m.text)}</div></div>`;
+      case 'welcome':
+        return `<div class="msg bot">${AVATAR}<div class="bubble"><div class="answer">
+          <p><b>สวัสดีครับ</b> ถามเรื่องการเรียน หลักสูตร ปฏิทินการศึกษา การรับสมัคร ฝึกงาน หรืออาจารย์ที่ปรึกษาได้เลย</p>
+          ${KIOSK
+            ? '<p><b>แตะคำถามตัวอย่างด้านซ้าย</b> หรือพิมพ์คำถามของคุณในช่องด้านล่าง</p>'
+            : '<p>ทุกคำตอบบอกที่มาของข้อมูล ถ้าเรื่องที่ถามไม่มีในระบบ จะบอกตรง ๆ ว่าไม่พบ</p>'}
+        </div></div></div>`;
+      case 'pending': {
+        const secs = ((performance.now() - m.start) / 1000).toFixed(1);
+        const steps = m.steps.map((s, i) =>
+          `<li class="step ${i < m.at ? 'done' : i === m.at ? 'active' : ''}"><span class="dot"></span>${esc(s)}</li>`).join('');
+        return `<div class="msg bot">${AVATAR}<div class="bubble"><div class="progress">
+          <div class="progress-head"><strong>กำลังหาคำตอบ</strong><span data-elapsed>${secs} วินาที</span></div>
+          <ol class="steps">${steps}</ol>
+        </div></div></div>`;
+      }
+      case 'error':
+        return `<div class="msg bot">${AVATAR}<div class="bubble"><div class="answer error">
+          <p>${esc(m.text)}</p>
+          <button class="retry-btn" type="button" data-retry="${m.id}">ส่งอีกครั้ง</button>
+        </div></div></div>`;
+      case 'streaming':
+        return `<div class="msg bot">${AVATAR}<div class="bubble"><div class="answer">
+          <div class="meta-row">${chipsHTML(m.data)}</div>${textToHTML(m.data.text)}<span class="caret" aria-hidden="true"></span>
+        </div></div></div>`;
+      default:
+        return `<div class="msg bot">${AVATAR}<div class="bubble" data-mid="${m.id}">${botHTML(m)}</div></div>`;
+    }
+  }
+
+  function render() {
+    chat.innerHTML = messages.map(messageHTML).join('');
+    chat.scrollTop = chat.scrollHeight;
+    renderEvidencePane();
+  }
+
+  // ---------- Asking ----------
+  // Last few turns, sent so the Router understands follow-up questions.
+  function recentHistory() {
+    return messages
+      .filter(m => m.role === 'user' || (m.role === 'bot' && m.data && m.data.text))
+      .slice(-4)
+      .map(m => (m.role === 'user' ? { role: 'user', content: m.text } : { role: 'assistant', content: m.data.text }));
+  }
+
+  // Re-render at most once per animation frame while an answer streams in.
+  let frameQueued = false;
+  function renderSoon() {
+    if (frameQueued) return;
+    frameQueued = true;
+    requestAnimationFrame(() => { frameQueued = false; render(); });
+  }
+
+  async function ask(text, preset) {
+    text = text.trim();
+    if (busy || !text || text.length > MAX) return;
+    busy = true;
+    updateSend();
+
+    const history = recentHistory();
+    messages.push({ id: ++uid, role: 'user', text });
+    const pending = { id: ++uid, role: 'pending', steps: [], at: 0, start: performance.now() };
+    messages.push(pending);
+    render();
+
+    const tick = setInterval(() => {
+      const el = chat.querySelector('[data-elapsed]');
+      if (el) el.textContent = ((performance.now() - pending.start) / 1000).toFixed(1) + ' วินาที';
+    }, 100);
+
+    // Live answers stream in: the progress box is replaced by the growing answer.
+    let meta = null;
+    let streamMsg = null;
+    const onDelta = (_piece, full) => {
+      if (!streamMsg) {
+        streamMsg = { id: pending.id, role: 'streaming', data: { ...(meta || { route: 'abstain', backends: [] }), text: full } };
+        messages.splice(messages.indexOf(pending), 1, streamMsg);
+        clearInterval(tick);
+      }
+      streamMsg.data.text = full;
+      renderSoon();
+    };
+
+    let next;
+    try {
+      const answer = await api.ask(text, {
+        preset,
+        history,
+        onPlan: steps => { pending.steps = steps; render(); },
+        onStep: i => { pending.at = i; render(); },
+        onMeta: m => { meta = m; },
+        onDelta,
+      });
+      next = {
+        id: pending.id, role: 'bot', question: text, data: answer,
+        secs: (performance.now() - pending.start) / 1000,
+        sample: cfg.mode === 'mock', inlineOpen: false,
+      };
+      selected = next.id;
+      const spoken = answer.html
+        ? Object.assign(document.createElement('div'), { innerHTML: answer.html }).textContent
+        : plainText(answer);
+      announce(`คำตอบ: ${spoken.replace(/\s+/g, ' ').trim()}`);
+    } catch (err) {
+      const busyErr = err && err.message === 'busy';
+      next = {
+        id: pending.id, role: 'error', question: text, preset,
+        text: busyErr
+          ? 'ตอนนี้มีคนถามพร้อมกันเยอะ รอสักครู่แล้วกดส่งอีกครั้ง'
+          : `ระบบตอบไม่ได้ในตอนนี้ กดส่งอีกครั้งได้เลย${KIOSK ? ' ถ้ายังไม่ได้ แจ้งเจ้าหน้าที่ที่บูธ' : ''}`,
+      };
+      announce(next.text);
+    } finally {
+      clearInterval(tick);
+    }
+    const current = streamMsg || pending;
+    messages.splice(messages.indexOf(current), 1, next);
+    busy = false;
+    updateSend();
+    render();
+  }
+
+  // Removes a failed question and its error, then asks it again.
+  function retry(errorId) {
+    const i = messages.findIndex(x => x.id === errorId);
+    if (i < 0 || busy) return;
+    const failed = messages[i];
+    const removeFrom = messages[i - 1] && messages[i - 1].role === 'user' ? i - 1 : i;
+    messages.splice(removeFrom, i - removeFrom + 1);
+    ask(failed.question, failed.preset);
+  }
+
+  function seed() {
+    const ex = D.QA.exam;
+    messages = [{ id: ++uid, role: 'welcome' }];
+    if (cfg.mode === 'mock') {
+      messages.push({ id: ++uid, role: 'user', text: ex.q });
+      const first = { id: ++uid, role: 'bot', question: ex.q, data: ex, secs: 17.7, sample: true, inlineOpen: false };
+      messages.push(first);
+      selected = first.id;
+    } else {
+      selected = null;
+    }
+    render();
+  }
+
+  // ---------- Sidebar & suggestions ----------
+  function renderCats() {
+    $('cats').innerHTML = D.CATS.map(c =>
+      `<li><button class="cat" type="button" data-cat="${c.key}" aria-pressed="${activeCat === c.key}"><span>${c.label}</span></button></li>`).join('');
+    const cat = D.CATS.find(c => c.key === activeCat);
+    const keys = cat ? cat.samples : D.SAMPLE_ORDER;
+    $('sampleHead').textContent = cat ? `ตัวอย่างคำถาม · ${cat.label}` : 'ตัวอย่างคำถาม';
+    $('samples').innerHTML = keys.map(k => `<button class="sample" type="button" data-q="${k}">${D.QA[k].q}</button>`).join('');
+    $('suggestRow').innerHTML = D.SAMPLE_ORDER.map(k => `<button class="sample" type="button" data-q="${k}">${D.QA[k].q}</button>`).join('');
+  }
+
+  // ---------- Events ----------
+  document.addEventListener('click', e => {
+    const t = e.target.closest('button');
+    if (!t) return;
+
+    if (t.dataset.cat) {
+      activeCat = activeCat === t.dataset.cat ? null : t.dataset.cat;
+      renderCats();
+    } else if (t.dataset.q) {
+      const qa = D.QA[t.dataset.q];
+      ask(qa.q, cfg.mode === 'mock' ? qa : undefined);
+    } else if (t.dataset.ev) {
+      const m = messages.find(x => x.id === +t.dataset.ev);
+      if (!wide.matches && m.inlineOpen) {
+        m.inlineOpen = false;
+        t.closest('.bubble').querySelector('.ev-inline').classList.remove('open');
+      } else {
+        openEvidence(m);
+      }
+    } else if (t.dataset.cite) {
+      const bubble = t.closest('.bubble[data-mid]');
+      const m = bubble && messages.find(x => x.id === +bubble.dataset.mid);
+      if (m) openEvidence(m, t.dataset.cite);
+    } else if (t.dataset.retry) {
+      retry(+t.dataset.retry);
+    } else if (t.dataset.copy) {
+      const m = messages.find(x => x.id === +t.dataset.copy);
+      let text = plainText(m.data);
+      if (!text) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = bodyHTML(m.data);
+        text = tmp.textContent.replace(/\s+\n/g, '\n').trim();
+      }
+      const iconOnly = t.innerHTML;
+      Promise.resolve()
+        .then(() => navigator.clipboard.writeText(text))
+        .then(() => {
+          t.innerHTML = icon('check') + '<span class="btn-label">คัดลอกแล้ว</span>';
+          t.dataset.tip = 'คัดลอกแล้ว';
+          showTip(t);
+          setTimeout(() => { t.innerHTML = iconOnly; t.dataset.tip = 'คัดลอก'; }, 1500);
+        })
+        .catch(() => toast('คัดลอกไม่ได้ ให้เลือกข้อความแล้วคัดลอกเอง'));
+    } else if (t.dataset.fb) {
+      const m = messages.find(x => x.id === +t.dataset.id);
+      m.fb = m.fb === t.dataset.fb ? null : t.dataset.fb;
+      t.parentElement.querySelectorAll('[data-fb]').forEach(b => b.setAttribute('aria-pressed', String(m.fb === b.dataset.fb)));
+      const value = m.fb === 'up' ? 1 : m.fb === 'down' ? -1 : 0;
+      if (m.fb) toast('ขอบคุณสำหรับความเห็น');
+      // Saved in chat_logs so wrong answers can be reviewed; the UI keeps working even if saving fails.
+      api.feedback(m.data && m.data.logId, value);
+    }
+  });
+
+  // ---------- Tooltips for icon buttons ----------
+  // One floating tooltip, placed in viewport coordinates so the chat pane never clips it.
+  const tip = document.createElement('div');
+  tip.className = 'tooltip';
+  tip.setAttribute('role', 'tooltip');
+  tip.hidden = true;
+  document.body.appendChild(tip);
+
+  function showTip(el) {
+    if (!el.dataset.tip) return;
+    tip.textContent = el.dataset.tip;
+    tip.hidden = false;
+    const r = el.getBoundingClientRect();
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8);
+    const top = r.top - h - 8 < 8 ? r.bottom + 8 : r.top - h - 8;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  }
+  const hideTip = () => { tip.hidden = true; };
+
+  document.addEventListener('mouseover', e => {
+    const el = e.target.closest('[data-tip]');
+    if (el) showTip(el); else hideTip();
+  });
+  document.addEventListener('focusin', e => {
+    const el = e.target.closest('[data-tip]');
+    if (el && el.matches(':focus-visible')) showTip(el);
+  });
+  document.addEventListener('focusout', hideTip);
+  chat.addEventListener('scroll', hideTip, { passive: true });
+
+  $('newChat').addEventListener('click', () => { if (!busy) seed(); });
+
+  function updateSend() {
+    const len = input.value.length;
+    count.textContent = `${len}/${MAX}`;
+    count.classList.toggle('over', len > MAX);
+    send.disabled = busy || !input.value.trim() || len > MAX;
+  }
+  function autosize() {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 140) + 'px';
+  }
+  input.addEventListener('input', () => { updateSend(); autosize(); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      $('form').requestSubmit();
+    }
+  });
+  $('form').addEventListener('submit', e => {
+    e.preventDefault();
+    if (send.disabled) return;
+    const text = input.value;
+    input.value = '';
+    autosize();
+    ask(text);
+  });
+
+  let toastTimer;
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 1800);
+  }
+
+  // ---------- Kiosk mode (/kiosk): big text, QR code, auto-reset for the next visitor ----------
+  function startKiosk() {
+    document.body.classList.add('kiosk');
+    document.title = `${cfg.appName} · บูธ`;
+    const overlay = $('idleOverlay');
+    const countEl = $('idleCount');
+    const IDLE_MS = (cfg.kioskIdleSec || 90) * 1000;
+    const COUNTDOWN = cfg.kioskCountdownSec || 10;
+    let lastActive = Date.now();
+    let countdown = null;
+
+    const hasConversation = () => messages.some(m => m.role === 'user') || input.value.trim();
+
+    function resetForNextVisitor() {
+      stopCountdown();
+      input.value = '';
+      autosize();
+      updateSend();
+      activeCat = null;
+      renderCats();
+      api.newSession();
+      seed();
+      chat.scrollTop = 0;
+    }
+
+    function stopCountdown() {
+      clearInterval(countdown);
+      countdown = null;
+      overlay.hidden = true;
+    }
+
+    function startCountdown() {
+      let left = COUNTDOWN;
+      countEl.textContent = left;
+      overlay.hidden = false;
+      $('idleStay').focus();
+      countdown = setInterval(() => {
+        left -= 1;
+        countEl.textContent = left;
+        if (left <= 0) resetForNextVisitor();
+      }, 1000);
+    }
+
+    const markActive = () => {
+      lastActive = Date.now();
+      if (countdown) stopCountdown();
+    };
+    ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(evt =>
+      document.addEventListener(evt, markActive, { passive: true, capture: true }));
+    chat.addEventListener('scroll', markActive, { passive: true });
+    $('idleStay').addEventListener('click', markActive);
+
+    // Check once a second; never interrupt while an answer is still coming in.
+    setInterval(() => {
+      if (countdown || busy) return;
+      if (Date.now() - lastActive >= IDLE_MS && hasConversation()) startCountdown();
+    }, 1000);
+
+    $('fullscreen').addEventListener('click', () => {
+      const el = document.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else if (req) Promise.resolve(req.call(el)).catch(() => toast('เบราว์เซอร์นี้เปิดเต็มจอไม่ได้ ให้กด F11 แทน'));
+    });
+  }
+
+  wide.addEventListener('change', render);
+  if (KIOSK) startKiosk();
+  renderCats();
+  seed();
+  updateSend();
+})();

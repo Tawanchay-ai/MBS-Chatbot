@@ -1,0 +1,16 @@
+# Secrets and local settings (never commit)
+.env
+.env.*
+!.env.example
+.vercel
+.claude/
+
+# Generated / cache files
+node_modules/
+.embed-cache.json
+out.sql
+*.log
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc

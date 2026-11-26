@@ -1,0 +1,819 @@
+<title>MBS UniWise AI</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anuphan:wght@500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: three panes on wide screens (หมวดข้อมูล | แชท | หลักฐาน), chat-only with inline evidence on phones.
+   Evidence is the page's signature: every answer shows its route and the sources it used. */
+:root {
+  --bg: #F2F5F2;
+  --surface: #FFFFFF;
+  --surface-2: #E8EEEA;
+  --line: #D3DCD6;
+  --fg: #15201B;
+  --muted: #586860;
+  --accent: #0D6B52;
+  --accent-fg: #FFFFFF;
+  --accent-soft: #DBEEE6;
+  --doc: #8A5207;
+  --doc-soft: #FAEED8;
+  --api: #2B5A9C;
+  --api-soft: #E2EBF7;
+  --warn: #A13A29;
+  --warn-soft: #F7E3DE;
+  --shadow: 0 1px 2px rgba(21, 32, 27, .06), 0 4px 16px rgba(21, 32, 27, .05);
+
+  --font-display: "Anuphan", "IBM Plex Sans Thai", "Noto Sans Thai", "Leelawadee UI", sans-serif;
+  --font-body: "IBM Plex Sans Thai", "Noto Sans Thai", "Leelawadee UI", "Tahoma", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 16px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E1412; --surface: #151D1A; --surface-2: #1C2622; --line: #2B3731;
+    --fg: #E3EAE6; --muted: #98A79F; --accent: #47C39D; --accent-fg: #062219; --accent-soft: #15392E;
+    --doc: #E5AC55; --doc-soft: #3A2B12; --api: #8FB5EE; --api-soft: #1A2940;
+    --warn: #F0907C; --warn-soft: #3C1E18; --shadow: 0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.25);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E1412; --surface: #151D1A; --surface-2: #1C2622; --line: #2B3731;
+  --fg: #E3EAE6; --muted: #98A79F; --accent: #47C39D; --accent-fg: #062219; --accent-soft: #15392E;
+  --doc: #E5AC55; --doc-soft: #3A2B12; --api: #8FB5EE; --api-soft: #1A2940;
+  --warn: #F0907C; --warn-soft: #3C1E18; --shadow: 0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.25);
+  color-scheme: dark;
+}
+
+html { box-sizing: border-box; height: 100%; }
+*, *::before, *::after { box-sizing: inherit; }
+body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.65 var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+button, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.app {
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 12px;
+  gap: 12px;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+/* ---------- Header ---------- */
+.top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand svg { flex: none; }
+.brand h1 {
+  margin: 0;
+  font: 700 1.2rem/1.2 var(--font-display);
+  letter-spacing: -.01em;
+}
+.brand p { margin: 0; font-size: .8rem; color: var(--muted); }
+.notice {
+  font-size: .75rem;
+  color: var(--muted);
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+.top-actions { margin-left: auto; display: flex; gap: 8px; }
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--r-md);
+  padding: 7px 12px;
+  font-size: .85rem;
+  font-weight: 500;
+}
+.btn:hover { border-color: var(--accent); }
+
+/* ---------- Main grid ---------- */
+.main {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr) 340px;
+  gap: 12px;
+}
+.pane {
+  min-height: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.pane-head {
+  padding: 14px 16px 10px;
+  font: 600 .72rem/1 var(--font-body);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.pane-body { overflow-y: auto; min-height: 0; padding: 0 10px 14px; }
+
+/* Sidebar */
+.cats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.cat {
+  width: 100%;
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  text-align: left;
+  border: 0; background: transparent;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  font-size: .9rem;
+}
+.cat:hover { background: var(--surface-2); }
+.cat[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); font-weight: 600; }
+.cat code { font: 400 .7rem var(--font-mono); color: var(--muted); }
+.side-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.side-section h2 {
+  margin: 0 6px 8px; font: 600 .72rem/1 var(--font-body);
+  letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+}
+.samples { display: flex; flex-direction: column; gap: 6px; }
+.sample {
+  text-align: left;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  border-radius: var(--r-md);
+  padding: 8px 10px;
+  font-size: .85rem;
+  line-height: 1.45;
+}
+.sample:hover { border-color: var(--accent); background: var(--surface); }
+.side-foot { margin: 14px 6px 0; font-size: .75rem; color: var(--muted); line-height: 1.5; }
+
+/* Chat */
+.chat { position: relative; }
+.chat-scroll {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 18px clamp(14px, 3vw, 28px) 8px;
+  display: flex; flex-direction: column; gap: 18px;
+  scroll-behavior: smooth;
+}
+@media (prefers-reduced-motion: reduce) { .chat-scroll { scroll-behavior: auto; } }
+
+.msg { display: flex; gap: 10px; max-width: 760px; width: 100%; }
+.msg.user { align-self: flex-end; justify-content: flex-end; }
+.avatar {
+  flex: none; width: 30px; height: 30px; border-radius: 9px;
+  display: grid; place-items: center;
+  background: var(--accent); color: var(--accent-fg);
+  font: 700 .8rem var(--font-display);
+}
+.bubble { min-width: 0; }
+.msg.user .bubble {
+  background: var(--accent);
+  color: var(--accent-fg);
+  padding: 10px 14px;
+  border-radius: var(--r-lg) var(--r-lg) 4px var(--r-lg);
+  max-width: 560px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.msg.bot .bubble { flex: 1; }
+.answer {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px var(--r-lg) var(--r-lg) var(--r-lg);
+  padding: 12px 16px 12px;
+  box-shadow: var(--shadow);
+}
+.answer p { margin: 0 0 .6em; }
+.answer p:last-child { margin-bottom: 0; }
+.answer ol, .answer ul { margin: .2em 0 .6em; padding-left: 1.3em; }
+.answer li { margin: .2em 0; }
+.ph {
+  font-family: var(--font-mono);
+  font-size: .82em;
+  background: var(--surface-2);
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.meta-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-bottom: 8px;
+}
+.route {
+  display: inline-flex; align-items: center; gap: 6px;
+  font: 600 .72rem/1 var(--font-body);
+  letter-spacing: .03em;
+  padding: 5px 9px; border-radius: 999px;
+}
+.route::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.route.document { background: var(--doc-soft); color: var(--doc); }
+.route.api { background: var(--api-soft); color: var(--api); }
+.route.hybrid { background: var(--accent-soft); color: var(--accent); }
+.route.abstain { background: var(--warn-soft); color: var(--warn); }
+.backend { font: 400 .7rem var(--font-mono); color: var(--muted); }
+.sample-tag {
+  margin-left: auto;
+  font-size: .7rem; color: var(--muted);
+  border: 1px dashed var(--line); border-radius: 999px; padding: 2px 8px;
+}
+.foot-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-top: 8px; font-size: .8rem; color: var(--muted);
+}
+.foot-row .time { font-variant-numeric: tabular-nums; margin-right: auto; }
+.chip-btn {
+  border: 1px solid var(--line); background: transparent;
+  border-radius: 999px; padding: 4px 10px; font-size: .78rem;
+}
+.chip-btn:hover { border-color: var(--accent); color: var(--fg); }
+.chip-btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); }
+.ev-btn { color: var(--accent); font-weight: 600; border-color: var(--accent-soft); }
+.ev-inline { display: none; margin-top: 10px; flex-direction: column; gap: 8px; }
+.ev-inline.open { display: flex; }
+
+/* Progress */
+.progress {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px var(--r-lg) var(--r-lg) var(--r-lg);
+  padding: 12px 16px;
+}
+.progress-head { display: flex; justify-content: space-between; gap: 8px; font-size: .85rem; margin-bottom: 8px; }
+.progress-head strong { font-weight: 600; }
+.progress-head span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.step { display: flex; align-items: center; gap: 10px; font-size: .85rem; color: var(--muted); }
+.step .dot {
+  width: 16px; height: 16px; flex: none; border-radius: 50%;
+  border: 1.5px solid var(--line); display: grid; place-items: center;
+}
+.step.active { color: var(--fg); font-weight: 500; }
+.step.active .dot { border-color: var(--accent); border-top-color: transparent; animation: spin .8s linear infinite; }
+.step.done .dot { background: var(--accent); border-color: var(--accent); }
+.step.done .dot::after {
+  content: ""; width: 7px; height: 4px; margin-top: -2px;
+  border-left: 1.5px solid var(--accent-fg); border-bottom: 1.5px solid var(--accent-fg);
+  transform: rotate(-45deg);
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .step.active .dot { animation: none; border-top-color: var(--accent); } }
+
+/* Composer */
+.suggest-row {
+  display: none;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 0 14px 8px;
+  scrollbar-width: none;
+}
+.suggest-row .sample { flex: none; white-space: nowrap; font-size: .8rem; padding: 6px 10px; }
+.composer {
+  border-top: 1px solid var(--line);
+  padding: 10px clamp(12px, 2.5vw, 20px) 12px;
+  background: var(--surface);
+}
+.composer form {
+  display: flex; align-items: flex-end; gap: 8px;
+  border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: var(--bg);
+  padding: 6px 6px 6px 14px;
+}
+.composer form:focus-within { border-color: var(--accent); }
+.composer textarea {
+  flex: 1; min-width: 0;
+  border: 0; outline: 0; background: transparent; resize: none;
+  padding: 7px 0; max-height: 140px; line-height: 1.5;
+}
+.send {
+  flex: none;
+  width: 40px; height: 40px; border-radius: 12px; border: 0;
+  background: var(--accent); color: var(--accent-fg);
+  display: grid; place-items: center;
+}
+.send:disabled { opacity: .4; cursor: not-allowed; }
+.composer-foot {
+  display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin-top: 6px; font-size: .74rem; color: var(--muted);
+}
+.count { font-variant-numeric: tabular-nums; }
+.count.over { color: var(--warn); font-weight: 600; }
+
+/* Evidence pane */
+.ev-body { padding: 0 14px 16px; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.ev-q { font: 600 .95rem/1.45 var(--font-display); margin: 0; }
+.gate {
+  display: flex; align-items: flex-start; gap: 8px;
+  font-size: .82rem; line-height: 1.45;
+  padding: 9px 11px; border-radius: var(--r-md);
+}
+.gate.pass { background: var(--accent-soft); }
+.gate.fail { background: var(--warn-soft); }
+.gate b { font-weight: 600; }
+.ev-card {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+  background: var(--surface);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.ev-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ev-kind { font: 600 .68rem/1 var(--font-body); letter-spacing: .06em; text-transform: uppercase; padding: 4px 7px; border-radius: 4px; }
+.ev-kind.doc { background: var(--doc-soft); color: var(--doc); }
+.ev-kind.api { background: var(--api-soft); color: var(--api); }
+.ev-id { font: 500 .74rem var(--font-mono); color: var(--muted); margin-left: auto; }
+.ev-title { font-weight: 600; font-size: .86rem; line-height: 1.4; }
+.ev-snip {
+  margin: 0; font-size: .82rem; line-height: 1.55; color: var(--muted);
+  border-left: 2px solid var(--line); padding-left: 10px;
+}
+.ev-snip mark { background: var(--doc-soft); color: var(--fg); border-radius: 3px; padding: 0 2px; }
+.ev-json {
+  margin: 0; font: 400 .74rem/1.5 var(--font-mono);
+  background: var(--surface-2); border-radius: var(--r-sm);
+  padding: 8px 10px; overflow-x: auto; white-space: pre; color: var(--fg);
+}
+.ev-meta { font-size: .74rem; color: var(--muted); }
+.empty-ev { color: var(--muted); font-size: .85rem; padding: 8px 2px; }
+
+/* Toast */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  background: var(--fg); color: var(--bg);
+  padding: 8px 14px; border-radius: 999px; font-size: .82rem;
+  box-shadow: var(--shadow);
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1180px) {
+  .main { grid-template-columns: 230px minmax(0, 1fr); }
+  .evidence { display: none; }
+  .ev-inline-wrap { display: block; }
+}
+@media (max-width: 760px) {
+  .app { padding-block: 8px; gap: 8px; }
+  .main { grid-template-columns: minmax(0, 1fr); }
+  .side { display: none; }
+  .suggest-row { display: flex; }
+  .notice { order: 3; width: 100%; text-align: center; }
+  .brand p { display: none; }
+  .msg { gap: 8px; }
+  .avatar { width: 26px; height: 26px; border-radius: 8px; }
+}
+</style>
+
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="var(--accent)"/>
+        <path d="M9 11.5c3-1.2 6-1.2 9 .6v13c-3-1.8-6-1.8-9-.6z" fill="var(--accent-fg)" opacity=".9"/>
+        <path d="M27 11.5c-3-1.2-6-1.2-9 .6v13c3-1.8 6-1.8 9-.6z" fill="var(--accent-fg)" opacity=".6"/>
+        <path d="M20.5 18.5l2 2 4-4.2" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div>
+        <h1>MBS UniWise AI</h1>
+        <p>ผู้ช่วยตอบคำถามจากคู่มือการเรียนและข้อมูลของคณะ</p>
+      </div>
+    </div>
+    <span class="notice">โครงงานนักศึกษา · ไม่ใช่ระบบทางการ · ข้อมูลในหน้านี้เป็นตัวอย่างสำหรับออกแบบ</span>
+    <div class="top-actions">
+      <button class="btn" id="newChat" type="button">
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        แชทใหม่
+      </button>
+    </div>
+  </header>
+
+  <div class="main">
+    <!-- Categories -->
+    <aside class="pane side" aria-label="หมวดข้อมูล">
+      <div class="pane-head">หมวดข้อมูล</div>
+      <div class="pane-body">
+        <ul class="cats" id="cats"></ul>
+        <div class="side-section">
+          <h2 id="sampleHead">ตัวอย่างคำถาม</h2>
+          <div class="samples" id="samples"></div>
+        </div>
+        <p class="side-foot">ระบบตอบจากเอกสารและฐานข้อมูลที่กำหนดเท่านั้น ถ้าไม่พบหลักฐานเพียงพอ ระบบจะงดตอบและแนะนำช่องทางติดต่อ</p>
+      </div>
+    </aside>
+
+    <!-- Chat -->
+    <section class="pane chat" aria-label="แชท">
+      <div class="chat-scroll" id="chat" aria-live="polite"></div>
+      <div class="suggest-row" id="suggestRow" aria-label="ตัวอย่างคำถาม"></div>
+      <div class="composer">
+        <form id="form">
+          <label for="q" class="sr" hidden>พิมพ์คำถาม</label>
+          <textarea id="q" rows="1" placeholder="พิมพ์คำถาม เช่น ถ้าตารางสอบซ้อนกันต้องทำอย่างไร" aria-label="พิมพ์คำถาม"></textarea>
+          <button class="send" id="send" type="submit" aria-label="ส่งคำถาม" disabled>
+            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9h11M9.5 4.5 14 9l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </form>
+        <div class="composer-foot">
+          <span>Enter เพื่อส่ง · Shift+Enter ขึ้นบรรทัดใหม่</span>
+          <span class="count" id="count">0/500</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Evidence -->
+    <aside class="pane evidence" aria-label="หลักฐานที่ใช้ตอบ">
+      <div class="pane-head">หลักฐานที่ใช้ตอบ</div>
+      <div class="ev-body" id="evPane"></div>
+    </aside>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+(() => {
+  const CATS = [
+    { key: 'document', label: 'คู่มือการเรียน', samples: ['exam', 'late', 'move'] },
+    { key: 'calendar', label: 'ปฏิทินการศึกษา', samples: ['cal'] },
+    { key: 'program', label: 'หลักสูตรและรายวิชา', samples: ['prog'] },
+    { key: 'admission', label: 'การรับสมัคร', samples: ['adm'] },
+    { key: 'internship', label: 'ฝึกงานและสหกิจศึกษา', samples: ['intern'] },
+    { key: 'advisor', label: 'อาจารย์ที่ปรึกษา', samples: ['advisor'] },
+    { key: 'contact', label: 'ช่องทางติดต่อคณะ', samples: ['move'] },
+  ];
+
+  const STEPS = {
+    document: ['วิเคราะห์คำถาม', 'วางแผนงานย่อย', 'ค้นคู่มือการเรียน', 'ตรวจสอบหลักฐาน', 'สร้างคำตอบ'],
+    api: b => ['วิเคราะห์คำถาม', 'วางแผนงานย่อย', `เรียกข้อมูล ${b}`, 'ตรวจสอบหลักฐาน', 'สร้างคำตอบ'],
+    hybrid: ['วิเคราะห์คำถาม', 'วางแผนงานย่อย', 'ค้นคู่มือการเรียน', 'เรียกข้อมูล contact', 'ตรวจสอบหลักฐาน', 'สร้างคำตอบ'],
+    abstain: ['วิเคราะห์คำถาม', 'วางแผนงานย่อย', 'ค้นทุกแหล่งข้อมูล', 'ตรวจสอบหลักฐาน', 'งดตอบ'],
+  };
+  const ROUTE_LABEL = { document: 'Document', api: 'API', hybrid: 'Hybrid', abstain: 'งดตอบ' };
+
+  const P = t => `<span class="ph">[${t}]</span>`;
+
+  const QA = {
+    exam: {
+      q: 'ถ้าตารางสอบซ้อนกันต้องทำอย่างไร',
+      route: 'document', backends: ['document'],
+      html: `<p>กรณีตารางสอบของรายวิชาที่ลงทะเบียนซ้อนกัน ให้ดำเนินการดังนี้</p>
+        <ol><li>ตรวจสอบรายวิชาและเวลาสอบที่ซ้อนกันจากตารางสอบของตนเอง</li>
+        <li>ยื่นคำร้องกรณีสอบซ้อนตามแบบฟอร์มที่กำหนด ภายใน ${P('ระยะเวลาตามประกาศ')}</li>
+        <li>ติดต่ออาจารย์ผู้สอนหรือหน่วยงานที่รับผิดชอบเพื่อนัดหมายเวลาสอบใหม่</li></ol>
+        <p>ควรดำเนินการก่อนวันสอบ เพื่อให้มีเวลาจัดตารางสอบใหม่</p>`,
+      evidence: [
+        { kind: 'doc', id: 'DOC-EXAM-02', title: 'คู่มือการเรียน · การดำเนินการกรณีตารางสอบซ้อน',
+          snip: 'นิสิตที่มีตารางสอบซ้อนกัน <mark>ให้ยื่นคำร้องตามแบบฟอร์มที่กำหนด</mark> และติดต่ออาจารย์ผู้สอนเพื่อนัดหมายการสอบ…',
+          meta: `ปรับปรุงล่าสุด ${'[วันที่ของเอกสาร]'}` },
+      ],
+      gate: { pass: true, text: 'หลักฐานเพียงพอ ครอบคลุมทุกประเด็นของคำถาม' },
+    },
+    late: {
+      q: 'ลงทะเบียนเรียนล่าช้าได้ไหม ต้องทำอย่างไร',
+      route: 'document', backends: ['document'],
+      html: `<p>ลงทะเบียนล่าช้าได้ภายในช่วงเวลาที่มหาวิทยาลัยกำหนด โดย</p>
+        <ul><li>ลงทะเบียนผ่านระบบภายในช่วง ${P('วันที่ตามปฏิทินการศึกษา')}</li>
+        <li>ชำระค่าธรรมเนียมการลงทะเบียนล่าช้า ${P('อัตราตามประกาศ')}</li></ul>
+        <p>ถ้าเลยช่วงเวลาที่กำหนด ให้ติดต่อฝ่ายวิชาการของคณะ</p>`,
+      evidence: [
+        { kind: 'doc', id: 'DOC-REG-04', title: 'คู่มือการเรียน · การลงทะเบียนเรียนล่าช้า',
+          snip: 'นิสิตที่ไม่ได้ลงทะเบียนตามกำหนด <mark>สามารถลงทะเบียนล่าช้าได้ภายในระยะเวลาที่กำหนด</mark> และต้องชำระค่าธรรมเนียม…',
+          meta: 'ปรับปรุงล่าสุด [วันที่ของเอกสาร]' },
+      ],
+      gate: { pass: true, text: 'หลักฐานเพียงพอ' },
+    },
+    move: {
+      q: 'อยากย้ายสาขา ต้องทำอย่างไร และติดต่อใคร',
+      route: 'hybrid', backends: ['document', 'contact'],
+      html: `<p><b>ขั้นตอนการย้ายสาขา</b> ตามคู่มือการเรียน</p>
+        <ol><li>ตรวจสอบคุณสมบัติและเงื่อนไขของสาขาที่ต้องการย้ายไป</li>
+        <li>ยื่นคำร้องขอย้ายสาขาภายใน ${P('ระยะเวลาตามประกาศ')}</li>
+        <li>รอผลการพิจารณาจากสาขาต้นทางและปลายทาง</li></ol>
+        <p><b>ช่องทางติดต่อ</b> ฝ่ายวิชาการของคณะ โทร ${P('เบอร์จากฐานข้อมูล')} อีเมล ${P('อีเมลจากฐานข้อมูล')}</p>`,
+      evidence: [
+        { kind: 'doc', id: 'DOC-MOVE-01', title: 'คู่มือการเรียน · การย้ายสาขาวิชาหรือย้ายคณะ',
+          snip: 'นิสิตที่ประสงค์จะย้ายสาขาวิชา <mark>ให้ยื่นคำร้องภายในระยะเวลาที่กำหนด</mark> โดยต้องมีคุณสมบัติตามที่สาขาปลายทางกำหนด…',
+          meta: 'ปรับปรุงล่าสุด [วันที่ของเอกสาร]' },
+        { kind: 'api', id: 'API-CONTACT-academic', title: 'ช่องทางติดต่อคณะ · ฝ่ายวิชาการ',
+          json: '{\n  "unit": "ฝ่ายวิชาการ",\n  "phone": "[เบอร์]",\n  "email": "[อีเมล]",\n  "hours": "[เวลาทำการ]"\n}',
+          meta: 'GET /contact?unit=academic · 200 OK' },
+      ],
+      gate: { pass: true, text: 'หลักฐานจาก 2 แหล่งครบทั้งขั้นตอนและช่องทางติดต่อ' },
+    },
+    cal: {
+      q: 'ภาคเรียนที่ 2 เปิดเรียนวันไหน',
+      route: 'api', backends: ['calendar'],
+      html: `<p>ภาคเรียนที่ 2 ปีการศึกษา ${P('ปีการศึกษา')} เปิดเรียนวันที่ ${P('วันที่จากปฏิทินการศึกษา')}</p>
+        <p>ช่วงลงทะเบียนเรียน ${P('ช่วงวันที่')} และสอบปลายภาค ${P('ช่วงวันที่')}</p>`,
+      evidence: [
+        { kind: 'api', id: 'API-CAL-2-[ปี]', title: 'ปฏิทินการศึกษา · ภาคเรียนที่ 2',
+          json: '{\n  "semester": 2,\n  "year": "[ปีการศึกษา]",\n  "class_start": "[วันที่]",\n  "registration": "[ช่วงวันที่]",\n  "final_exam": "[ช่วงวันที่]"\n}',
+          meta: 'GET /calendar?semester=2 · 200 OK' },
+      ],
+      gate: { pass: true, text: 'ข้อมูลจากฐานข้อมูลตรงกับเงื่อนไขของคำถาม' },
+    },
+    prog: {
+      q: 'สาขาคอมพิวเตอร์ธุรกิจต้องเรียนกี่หน่วยกิต',
+      route: 'api', backends: ['program'],
+      html: `<p>หลักสูตรสาขาคอมพิวเตอร์ธุรกิจ มีจำนวนหน่วยกิตรวมตลอดหลักสูตร ${P('จำนวนหน่วยกิตจากฐานข้อมูล')} หน่วยกิต</p>`,
+      evidence: [
+        { kind: 'api', id: 'API-PROG-bc', title: 'หลักสูตร · คอมพิวเตอร์ธุรกิจ',
+          json: '{\n  "program": "คอมพิวเตอร์ธุรกิจ",\n  "total_credits": "[จำนวน]"\n}',
+          meta: 'GET /program?major=bc · 200 OK' },
+      ],
+      gate: { pass: true, text: 'หลักฐานเพียงพอ' },
+    },
+    adm: {
+      q: 'รอบรับสมัครถัดไปเปิดเมื่อไร',
+      route: 'api', backends: ['admission'],
+      html: `<p>รอบรับสมัครถัดไปคือ ${P('ชื่อรอบ')} เปิดรับสมัคร ${P('ช่วงวันที่จากฐานข้อมูล')}</p>
+        <p>ตรวจสอบรายละเอียดและคุณสมบัติได้จากประกาศรับสมัครของมหาวิทยาลัย</p>`,
+      evidence: [
+        { kind: 'api', id: 'API-ADM-next', title: 'การรับสมัคร · รอบถัดไป',
+          json: '{\n  "round": "[ชื่อรอบ]",\n  "open": "[วันที่]",\n  "close": "[วันที่]"\n}',
+          meta: 'GET /admission?status=upcoming · 200 OK' },
+      ],
+      gate: { pass: true, text: 'หลักฐานเพียงพอ' },
+    },
+    intern: {
+      q: 'สหกิจศึกษาต้องมีคุณสมบัติอะไรบ้าง',
+      route: 'api', backends: ['internship'],
+      html: `<p>คุณสมบัติของนิสิตที่จะไปสหกิจศึกษา</p>
+        <ul><li>เกรดเฉลี่ยสะสมไม่ต่ำกว่า ${P('เกณฑ์จากฐานข้อมูล')}</li>
+        <li>ผ่านการอบรมเตรียมความพร้อม ${P('จำนวนชั่วโมง')}</li></ul>`,
+      evidence: [
+        { kind: 'api', id: 'API-INTERN-coop', title: 'ฝึกงานและสหกิจศึกษา · คุณสมบัติ',
+          json: '{\n  "type": "สหกิจศึกษา",\n  "min_gpa": "[เกณฑ์]",\n  "prep_hours": "[จำนวน]"\n}',
+          meta: 'GET /internship?type=coop · 200 OK' },
+      ],
+      gate: { pass: true, text: 'หลักฐานเพียงพอ' },
+    },
+    advisor: {
+      q: 'อาจารย์ที่ปรึกษาของสาขาการตลาดชั้นปีที่ 2 คือใคร',
+      route: 'api', backends: ['advisor'],
+      html: `<p>อาจารย์ที่ปรึกษาของสาขาการตลาด ชั้นปีที่ 2 คือ ${P('ชื่ออาจารย์จากฐานข้อมูล')}</p>
+        <p>ติดต่อได้ที่ห้อง ${P('ห้องทำงาน')}</p>`,
+      evidence: [
+        { kind: 'api', id: 'API-ADVISOR-mkt-2', title: 'อาจารย์ที่ปรึกษา · การตลาด ปี 2',
+          json: '{\n  "major": "การตลาด",\n  "year": 2,\n  "advisor": "[ชื่อ]",\n  "room": "[ห้อง]"\n}',
+          meta: 'GET /advisor?major=mkt&year=2 · 200 OK' },
+      ],
+      gate: { pass: true, text: 'หลักฐานเพียงพอ' },
+    },
+    food: {
+      q: 'ร้านอาหารแถวมหาวิทยาลัยร้านไหนอร่อย',
+      route: 'abstain', backends: [],
+      html: `<p>ไม่พบข้อมูลเรื่องนี้ในคู่มือการเรียนและฐานข้อมูลของคณะ จึงไม่สามารถตอบได้</p>
+        <p>ระบบตอบได้เฉพาะเรื่องการเรียน หลักสูตร ปฏิทินการศึกษา การรับสมัคร ฝึกงาน อาจารย์ที่ปรึกษา และช่องทางติดต่อคณะ</p>`,
+      evidence: [],
+      gate: { pass: false, text: 'ไม่พบหลักฐานที่เกี่ยวข้อง ระบบจึงงดตอบ' },
+    },
+  };
+  const SAMPLE_ORDER = ['exam', 'cal', 'move', 'food', 'late', 'advisor'];
+
+  const $ = id => document.getElementById(id);
+  const chat = $('chat'), evPane = $('evPane'), input = $('q'), send = $('send'), count = $('count');
+  const wide = window.matchMedia('(min-width: 1181px)');
+  const MAX = 500;
+  let messages = [];
+  let selected = null;
+  let busy = false;
+  let uid = 0;
+
+  const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function evidenceHTML(m) {
+    const a = m.data;
+    const gate = `<div class="gate ${a.gate.pass ? 'pass' : 'fail'}"><span><b>Evidence Gate ${a.gate.pass ? 'ผ่าน' : 'ไม่ผ่าน'}</b> · ${a.gate.text}</span></div>`;
+    const cards = a.evidence.map(e => `
+      <article class="ev-card">
+        <div class="ev-top">
+          <span class="ev-kind ${e.kind}">${e.kind === 'doc' ? 'เอกสาร' : 'API'}</span>
+          <span class="ev-id">${e.id}</span>
+        </div>
+        <div class="ev-title">${e.title}</div>
+        ${e.snip ? `<p class="ev-snip">${e.snip}</p>` : ''}
+        ${e.json ? `<pre class="ev-json">${esc(e.json)}</pre>` : ''}
+        <div class="ev-meta">${e.meta}</div>
+      </article>`).join('');
+    return gate + (cards || '<p class="empty-ev">ไม่มีหลักฐานที่ใช้ในคำตอบนี้</p>');
+  }
+
+  function renderEvidencePane() {
+    const m = messages.find(x => x.id === selected);
+    if (!m) {
+      evPane.innerHTML = '<p class="empty-ev">เลือก "ดูหลักฐาน" ใต้คำตอบ เพื่อดูเอกสารและข้อมูลที่ระบบใช้ตอบ</p>';
+      return;
+    }
+    evPane.innerHTML = `<p class="ev-q">${esc(m.question)}</p>` + evidenceHTML(m);
+  }
+
+  function botAnswerHTML(m) {
+    const a = m.data;
+    const chips = `<span class="route ${a.route}">${ROUTE_LABEL[a.route]}</span>` +
+      a.backends.map(b => `<code class="backend">${b}</code>`).join('');
+    const n = a.evidence.length;
+    const evLabel = n ? `ดูหลักฐาน ${n} รายการ` : 'ดูผลการตรวจหลักฐาน';
+    return `
+      <div class="answer">
+        <div class="meta-row">${chips}${m.demo ? '<span class="sample-tag">ตัวอย่างข้อความ</span>' : ''}</div>
+        ${a.html}
+      </div>
+      <div class="foot-row">
+        <span class="time">ตอบใน ${m.secs.toFixed(1)} วินาที</span>
+        <button class="chip-btn ev-btn" type="button" data-ev="${m.id}" aria-pressed="${selected === m.id && wide.matches}">${evLabel}</button>
+        <button class="chip-btn" type="button" data-copy="${m.id}">คัดลอก</button>
+        <button class="chip-btn" type="button" data-fb="up" data-id="${m.id}" aria-pressed="${m.fb === 'up'}">ตอบตรง</button>
+        <button class="chip-btn" type="button" data-fb="down" data-id="${m.id}" aria-pressed="${m.fb === 'down'}">ไม่ตรง</button>
+      </div>
+      <div class="ev-inline ${m.inlineOpen ? 'open' : ''}">${evidenceHTML(m)}</div>`;
+  }
+
+  function render() {
+    chat.innerHTML = messages.map(m => {
+      if (m.role === 'user') {
+        return `<div class="msg user"><div class="bubble">${esc(m.text)}</div></div>`;
+      }
+      if (m.role === 'welcome') {
+        return `<div class="msg bot"><div class="avatar" aria-hidden="true">U</div><div class="bubble"><div class="answer">
+          <p><b>สวัสดีครับ</b> ถามเรื่องการเรียน หลักสูตร ปฏิทินการศึกษา การรับสมัคร ฝึกงาน หรืออาจารย์ที่ปรึกษาได้เลย</p>
+          <p>ทุกคำตอบแสดงแหล่งที่มา ถ้าไม่พบข้อมูลในระบบ จะแจ้งว่าไม่พบแทนการเดาคำตอบ</p>
+        </div></div></div>`;
+      }
+      if (m.role === 'pending') {
+        const elapsed = ((performance.now() - m.start) / 1000).toFixed(1);
+        return `<div class="msg bot"><div class="avatar" aria-hidden="true">U</div><div class="bubble"><div class="progress">
+          <div class="progress-head"><strong>กำลังหาคำตอบ</strong><span data-elapsed>${elapsed} วินาที</span></div>
+          <ol class="steps">${m.steps.map((s, i) => `<li class="step ${i < m.at ? 'done' : i === m.at ? 'active' : ''}"><span class="dot"></span>${s}</li>`).join('')}</ol>
+        </div></div></div>`;
+      }
+      return `<div class="msg bot"><div class="avatar" aria-hidden="true">U</div><div class="bubble">${botAnswerHTML(m)}</div></div>`;
+    }).join('');
+    chat.scrollTop = chat.scrollHeight;
+    renderEvidencePane();
+  }
+
+  function matchQuestion(text) {
+    const t = text.replace(/\s+/g, '');
+    const rules = [
+      ['exam', /สอบซ้อน|ตารางสอบ/], ['late', /ล่าช้า|ลงทะเบียนช้า/], ['move', /ย้ายสาขา|ย้ายคณะ/],
+      ['cal', /เปิดเรียน|ปฏิทิน|ภาคเรียน/], ['prog', /หน่วยกิต|หลักสูตร|รายวิชา/], ['adm', /รับสมัคร|สมัครเรียน/],
+      ['intern', /ฝึกงาน|สหกิจ/], ['advisor', /ที่ปรึกษา/],
+    ];
+    for (const [k, re] of rules) if (re.test(t)) return QA[k];
+    return null;
+  }
+
+  function demoFallback(text) {
+    return {
+      q: text, route: 'abstain', backends: [],
+      html: `<p>หน้านี้เป็นต้นแบบหน้าจอ ยังไม่ได้เชื่อมกับระบบตอบคำถาม</p>
+        <p>ลองเลือกคำถามตัวอย่างจากเมนูด้านข้างหรือด้านล่าง เพื่อดูการแสดงผลแต่ละแบบ</p>`,
+      evidence: [], gate: { pass: false, text: 'ยังไม่ได้เชื่อมต่อระบบหลังบ้าน' },
+    };
+  }
+
+  function ask(text, data) {
+    if (busy) return;
+    text = text.trim();
+    if (!text || text.length > MAX) return;
+    busy = true;
+    updateSend();
+    const answer = data || matchQuestion(text) || demoFallback(text);
+    const steps = answer.route === 'api' ? STEPS.api(answer.backends[0]) : STEPS[answer.route];
+    messages.push({ id: ++uid, role: 'user', text });
+    const pending = { id: ++uid, role: 'pending', steps, at: 0, start: performance.now() };
+    messages.push(pending);
+    render();
+
+    const tick = setInterval(() => {
+      const el = chat.querySelector('[data-elapsed]');
+      if (el) el.textContent = ((performance.now() - pending.start) / 1000).toFixed(1) + ' วินาที';
+    }, 100);
+    const stepMs = 520;
+    const advance = () => {
+      pending.at++;
+      if (pending.at < steps.length) {
+        render();
+        setTimeout(advance, stepMs);
+        return;
+      }
+      clearInterval(tick);
+      const secs = (performance.now() - pending.start) / 1000;
+      const idx = messages.indexOf(pending);
+      const msg = { id: pending.id, role: 'bot', question: text, data: answer, secs, demo: true, inlineOpen: false };
+      messages.splice(idx, 1, msg);
+      if (answer.evidence.length || answer.route === 'abstain') selected = msg.id;
+      busy = false;
+      updateSend();
+      render();
+    };
+    setTimeout(advance, stepMs);
+  }
+
+  function seed() {
+    messages = [{ id: ++uid, role: 'welcome' }];
+    messages.push({ id: ++uid, role: 'user', text: QA.exam.q });
+    const first = { id: ++uid, role: 'bot', question: QA.exam.q, data: QA.exam, secs: 17.7, demo: true, inlineOpen: false };
+    messages.push(first);
+    selected = first.id;
+    render();
+  }
+
+  // Sidebar
+  let activeCat = null;
+  function renderCats() {
+    $('cats').innerHTML = CATS.map(c => `<li><button class="cat" type="button" data-cat="${c.key}" aria-pressed="${activeCat === c.key}"><span>${c.label}</span><code>${c.key}</code></button></li>`).join('');
+    const keys = activeCat ? CATS.find(c => c.key === activeCat).samples : SAMPLE_ORDER;
+    $('sampleHead').textContent = activeCat ? `ตัวอย่างคำถาม · ${CATS.find(c => c.key === activeCat).label}` : 'ตัวอย่างคำถาม';
+    $('samples').innerHTML = keys.map(k => `<button class="sample" type="button" data-q="${k}">${QA[k].q}</button>`).join('');
+    $('suggestRow').innerHTML = SAMPLE_ORDER.map(k => `<button class="sample" type="button" data-q="${k}">${QA[k].q}</button>`).join('');
+  }
+
+  document.addEventListener('click', e => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.dataset.cat) { activeCat = activeCat === t.dataset.cat ? null : t.dataset.cat; renderCats(); return; }
+    if (t.dataset.q) { ask(QA[t.dataset.q].q, QA[t.dataset.q]); return; }
+    if (t.dataset.ev) {
+      const m = messages.find(x => x.id === +t.dataset.ev);
+      if (wide.matches) { selected = m.id; render(); }
+      else { m.inlineOpen = !m.inlineOpen; t.closest('.bubble').querySelector('.ev-inline').classList.toggle('open', m.inlineOpen); }
+      return;
+    }
+    if (t.dataset.copy) {
+      const m = messages.find(x => x.id === +t.dataset.copy);
+      const tmp = document.createElement('div');
+      tmp.innerHTML = m.data.html;
+      const text = tmp.innerText.trim();
+      Promise.resolve().then(() => navigator.clipboard.writeText(text))
+        .then(() => toast('คัดลอกคำตอบแล้ว'))
+        .catch(() => toast('คัดลอกไม่ได้ ให้เลือกข้อความแล้วคัดลอกเอง'));
+      return;
+    }
+    if (t.dataset.fb) {
+      const m = messages.find(x => x.id === +t.dataset.id);
+      m.fb = m.fb === t.dataset.fb ? null : t.dataset.fb;
+      t.parentElement.querySelectorAll('[data-fb]').forEach(b => b.setAttribute('aria-pressed', String(m.fb === b.dataset.fb)));
+      if (m.fb) toast('ขอบคุณสำหรับความเห็น');
+      return;
+    }
+  });
+
+  $('newChat').addEventListener('click', () => { if (!busy) seed(); });
+
+  // Composer
+  function updateSend() {
+    const len = input.value.trim().length;
+    count.textContent = `${input.value.length}/${MAX}`;
+    count.classList.toggle('over', input.value.length > MAX);
+    send.disabled = busy || !len || input.value.length > MAX;
+  }
+  function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; }
+  input.addEventListener('input', () => { updateSend(); autosize(); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('form').requestSubmit(); }
+  });
+  $('form').addEventListener('submit', e => {
+    e.preventDefault();
+    if (send.disabled) return;
+    const text = input.value;
+    input.value = '';
+    autosize();
+    ask(text);
+  });
+
+  let toastTimer;
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 1800);
+  }
+
+  wide.addEventListener('change', render);
+  renderCats();
+  seed();
+  updateSend();
+})();
+</script>

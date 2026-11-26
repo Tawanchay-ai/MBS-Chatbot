@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>MBS ChatBot</title>
+  <meta name="description" content="MBS ChatBot ถามเรื่องเรียนได้ ตอบพร้อมแหล่งอ้างอิง (โครงงานนักศึกษา)">
+  <meta name="theme-color" content="#1565C0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0D131B" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="/assets/mbs-logo.png" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/mbs-logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anuphan:wght@500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <img class="logo" src="/assets/mbs-logo.png" width="44" height="44" alt="ตราคณะการบัญชีและการจัดการ มหาวิทยาลัยมหาสารคาม">
+        <div>
+          <h1 id="appName">MBS ChatBot</h1>
+          <p id="tagline">ถามเรื่องเรียนได้ ตอบพร้อมแหล่งอ้างอิง</p>
+        </div>
+      </div>
+      <span class="notice" id="notice">โครงงานนักศึกษา · ไม่ใช่ระบบทางการ</span>
+      <div class="top-actions">
+        <button class="btn kiosk-only" id="fullscreen" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          เต็มจอ
+        </button>
+        <button class="btn" id="newChat" type="button">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          แชทใหม่
+        </button>
+      </div>
+    </header>
+
+    <div class="main">
+      <aside class="pane side" aria-label="หมวดข้อมูล">
+        <div class="pane-head">หมวดข้อมูล</div>
+        <div class="pane-body">
+          <ul class="cats" id="cats"></ul>
+          <div class="side-section">
+            <h2 id="sampleHead">ตัวอย่างคำถาม</h2>
+            <div class="samples" id="samples"></div>
+          </div>
+          <p class="side-foot">ตอบได้เฉพาะเรื่องที่มีในคู่มือการเรียนและข้อมูลของคณะ ถ้าไม่มี จะแนะนำช่องทางติดต่อแทน</p>
+          <div class="side-section qr-card kiosk-only">
+            <h2>ถามต่อบนมือถือ</h2>
+            <img src="/assets/qr-mbs-chatbot.svg" width="160" height="160" alt="QR code ไปที่ mbs-chatbot.vercel.app">
+            <p>สแกนเพื่อเปิด<br><b>mbs-chatbot.vercel.app</b></p>
+          </div>
+        </div>
+      </aside>
+
+      <section class="pane chat" aria-label="แชท">
+        <div class="chat-scroll" id="chat" role="log" aria-label="บทสนทนา"></div>
+        <div class="suggest-row" id="suggestRow" aria-label="ตัวอย่างคำถาม"></div>
+        <div class="composer">
+          <form id="form">
+            <textarea id="q" rows="1" placeholder="พิมพ์คำถาม เช่น ถ้าตารางสอบซ้อนกันต้องทำอย่างไร" aria-label="พิมพ์คำถาม"></textarea>
+            <button class="send" id="send" type="submit" aria-label="ส่งคำถาม" disabled>
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9h11M9.5 4.5 14 9l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </form>
+          <div class="composer-foot">
+            <span class="key-hint">Enter เพื่อส่ง · Shift+Enter ขึ้นบรรทัดใหม่</span>
+            <span class="count" id="count">0/500</span>
+          </div>
+          <p class="privacy-note">เราเก็บคำถามไว้ปรับปรุงระบบ โดยไม่รู้ว่าใครเป็นคนถาม อย่าพิมพ์ชื่อ รหัสนิสิต หรือเบอร์โทรลงในคำถาม</p>
+        </div>
+      </section>
+
+      <aside class="pane evidence" aria-label="แหล่งที่มาของคำตอบ">
+        <div class="pane-head">แหล่งที่มาของคำตอบ</div>
+        <div class="ev-body" id="evPane"></div>
+      </aside>
+    </div>
+  </div>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <div class="sr-only" id="srStatus" role="status" aria-live="polite"></div>
+  <div class="idle-overlay" id="idleOverlay" role="alertdialog" aria-labelledby="idleTitle" hidden>
+    <div class="idle-box">
+      <p class="idle-title" id="idleTitle">ยังใช้งานอยู่ไหมครับ</p>
+      <p>แชทจะเริ่มใหม่สำหรับผู้ใช้คนถัดไปใน <b id="idleCount">10</b> วินาที</p>
+      <button class="idle-btn" id="idleStay" type="button">ใช้งานต่อ</button>
+    </div>
+  </div>
+
+  <script src="/js/config.js"></script>
+  <script src="/js/data.js"></script>
+  <script src="/js/api.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

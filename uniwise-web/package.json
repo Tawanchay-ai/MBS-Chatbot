@@ -1,0 +1,12 @@
+{
+  "name": "mbs-chatbot",
+  "private": true,
+  "type": "module",
+  "description": "MBS ChatBot: หน้าเว็บแชท + /api/chat (Vercel) + Supabase",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "node --env-file=.env.local scripts/dev-server.mjs",
+    "ingest": "node --env-file=.env.local scripts/ingest.mjs",
+    "search-test": "node --env-file=.env.local scripts/search-test.mjs"
+  }
+}

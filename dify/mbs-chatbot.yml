@@ -1,0 +1,1122 @@
+app:
+  name: "MBS ChatBot"
+  mode: "advanced-chat"
+  icon: "🎓"
+  icon_background: "#DFEBFA"
+  description: "แชตบอตตอบคำถามจากคู่มือการเรียนและฐานข้อมูลของคณะ ตอบเฉพาะเมื่อมีหลักฐาน"
+  use_icon_as_answer_icon: false
+dependencies: []
+kind: "app"
+version: "0.3.1"
+workflow:
+  conversation_variables: []
+  environment_variables:
+    - id: "env-supabase-url"
+      name: "SUPABASE_URL"
+      value: "https://YOUR-PROJECT.supabase.co"
+      value_type: "string"
+      description: "Supabase Project URL"
+      selector:
+        - "env"
+        - "SUPABASE_URL"
+    - id: "env-supabase-anon"
+      name: "SUPABASE_ANON_KEY"
+      value: ""
+      value_type: "secret"
+      description: "Supabase anon public key (อ่านอย่างเดียว)"
+      selector:
+        - "env"
+        - "SUPABASE_ANON_KEY"
+  features:
+    file_upload:
+      enabled: false
+    opening_statement: "สวัสดีครับ ถามเรื่องการเรียน หลักสูตร ปฏิทินการศึกษา การรับสมัคร ฝึกงาน หรืออาจารย์ที่ปรึกษาได้เลย"
+    retriever_resource:
+      enabled: true
+    sensitive_word_avoidance:
+      enabled: false
+    speech_to_text:
+      enabled: false
+    suggested_questions:
+      - "ถ้าตารางสอบซ้อนกันต้องทำอย่างไร"
+      - "ภาคเรียนที่ 2 เปิดเรียนวันไหน"
+      - "อยากย้ายสาขา ต้องทำอย่างไร และติดต่อใคร"
+    suggested_questions_after_answer:
+      enabled: false
+    text_to_speech:
+      enabled: false
+      language: ""
+      voice: ""
+  graph:
+    edges:
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "start"
+          targetType: "llm"
+        id: "start-source-router-target"
+        source: "start"
+        sourceHandle: "source"
+        target: "router"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "llm"
+          targetType: "code"
+        id: "router-source-parse_plan-target"
+        source: "router"
+        sourceHandle: "source"
+        target: "parse_plan"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "code"
+          targetType: "if-else"
+        id: "parse_plan-source-is_abstain-target"
+        source: "parse_plan"
+        sourceHandle: "source"
+        target: "is_abstain"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "if-else"
+          targetType: "answer"
+        id: "is_abstain-true-abstain_reply-target"
+        source: "is_abstain"
+        sourceHandle: "true"
+        target: "abstain_reply"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "if-else"
+          targetType: "if-else"
+        id: "is_abstain-false-need_doc-target"
+        source: "is_abstain"
+        sourceHandle: "false"
+        target: "need_doc"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "if-else"
+          targetType: "knowledge-retrieval"
+        id: "need_doc-true-search_handbook-target"
+        source: "need_doc"
+        sourceHandle: "true"
+        target: "search_handbook"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "if-else"
+          targetType: "code"
+        id: "need_doc-false-empty_docs-target"
+        source: "need_doc"
+        sourceHandle: "false"
+        target: "empty_docs"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "knowledge-retrieval"
+          targetType: "variable-aggregator"
+        id: "search_handbook-source-docs-target"
+        source: "search_handbook"
+        sourceHandle: "source"
+        target: "docs"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "code"
+          targetType: "variable-aggregator"
+        id: "empty_docs-source-docs-target"
+        source: "empty_docs"
+        sourceHandle: "source"
+        target: "docs"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "variable-aggregator"
+          targetType: "if-else"
+        id: "docs-source-need_api-target"
+        source: "docs"
+        sourceHandle: "source"
+        target: "need_api"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "if-else"
+          targetType: "code"
+        id: "need_api-true-build_api_url-target"
+        source: "need_api"
+        sourceHandle: "true"
+        target: "build_api_url"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "if-else"
+          targetType: "code"
+        id: "need_api-false-empty_api-target"
+        source: "need_api"
+        sourceHandle: "false"
+        target: "empty_api"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "code"
+          targetType: "http-request"
+        id: "build_api_url-source-query_database-target"
+        source: "build_api_url"
+        sourceHandle: "source"
+        target: "query_database"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "http-request"
+          targetType: "variable-aggregator"
+        id: "query_database-source-api-target"
+        source: "query_database"
+        sourceHandle: "source"
+        target: "api"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "code"
+          targetType: "variable-aggregator"
+        id: "empty_api-source-api-target"
+        source: "empty_api"
+        sourceHandle: "source"
+        target: "api"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "variable-aggregator"
+          targetType: "code"
+        id: "api-source-evidence_gate-target"
+        source: "api"
+        sourceHandle: "source"
+        target: "evidence_gate"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "code"
+          targetType: "if-else"
+        id: "evidence_gate-source-has_evidence-target"
+        source: "evidence_gate"
+        sourceHandle: "source"
+        target: "has_evidence"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "if-else"
+          targetType: "llm"
+        id: "has_evidence-true-answer_generator-target"
+        source: "has_evidence"
+        sourceHandle: "true"
+        target: "answer_generator"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "if-else"
+          targetType: "answer"
+        id: "has_evidence-false-no_evidence_reply-target"
+        source: "has_evidence"
+        sourceHandle: "false"
+        target: "no_evidence_reply"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+      - data:
+          isInIteration: false
+          isInLoop: false
+          sourceType: "llm"
+          targetType: "answer"
+        id: "answer_generator-source-reply-target"
+        source: "answer_generator"
+        sourceHandle: "source"
+        target: "reply"
+        targetHandle: "target"
+        type: "custom"
+        zIndex: 0
+    nodes:
+      - data:
+          desc: ""
+          title: "Start"
+          type: "start"
+          selected: false
+          variables: []
+        id: "start"
+        position:
+          x: 0
+          y: 300
+        positionAbsolute:
+          x: 0
+          y: 300
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Router"
+          type: "llm"
+          selected: false
+          model:
+            provider: "langgenius/openai/openai"
+            name: "gpt-4o-mini"
+            mode: "chat"
+            completion_params:
+              temperature: 0
+              max_tokens: 300
+          prompt_template:
+            - role: "system"
+              text: |-
+                คุณคือตัววางแผนของแชตบอตคณะการบัญชีและการจัดการ มีหน้าที่เลือกแหล่งข้อมูลสำหรับคำถาม ไม่ต้องตอบคำถามเอง
+
+                แหล่งข้อมูลที่มี
+                1. document = คู่มือการเรียน: การลาออก การย้ายสาขาหรือคณะ การลงทะเบียน การลงทะเบียนล่าช้า การสำรองที่นั่ง กรณีตารางสอบซ้อน การตรวจแผนการเรียน และระเบียบการเรียนอื่น ๆ
+                2. api = ฐานข้อมูล เลือก api_backend ได้หนึ่งอย่าง พร้อมตัวกรองที่ใช้ได้
+                   - calendar: ปฏิทินการศึกษา | ตัวกรอง academic_year, semester (ตัวเลข), event
+                   - program: หลักสูตรและสาขา | ตัวกรอง major_name, major_code
+                   - admission: การรับสมัคร | ตัวกรอง round_name, academic_year
+                   - internship: ฝึกงานและสหกิจศึกษา | ตัวกรอง type ("ฝึกงาน" หรือ "สหกิจศึกษา")
+                   - advisor: อาจารย์ที่ปรึกษา | ตัวกรอง major_name, year_level (ตัวเลข)
+                   - contact: ช่องทางติดต่อหน่วยงาน | ตัวกรอง unit
+
+                วิธีเลือก route
+                - "document" เมื่อถามขั้นตอน ระเบียบ หรือวิธีปฏิบัติ
+                - "api" เมื่อถามข้อมูลเฉพาะ เช่น วันที่ ชื่อ จำนวน เบอร์โทร
+                - "hybrid" เมื่อต้องใช้ทั้งขั้นตอนจากคู่มือและข้อมูลจากฐานข้อมูล เช่น "ย้ายสาขาต้องทำยังไง ติดต่อใคร"
+                - "abstain" เมื่อคำถามไม่เกี่ยวกับการเรียนหรือคณะ
+
+                กติกา
+                - ใส่ตัวกรองเฉพาะที่ผู้ใช้ระบุชัดเจน ห้ามเดาค่า
+                - ถ้าเป็นคำถามต่อเนื่อง ให้ใช้บริบทจากบทสนทนาก่อนหน้า
+                - doc_query คือคำค้นสั้น ๆ สำหรับค้นคู่มือ ใช้เมื่อ route เป็น document หรือ hybrid
+                - ตอบเป็น JSON บรรทัดเดียวเท่านั้น ไม่มีข้อความอื่น
+
+                รูปแบบ
+                {"route":"document|api|hybrid|abstain","api_backend":"calendar|program|admission|internship|advisor|contact|none","api_filters":{},"doc_query":"..."}
+          memory:
+            query_prompt_template: "{{#sys.query#}}"
+            role_prefix:
+              user: ""
+              assistant: ""
+            window:
+              enabled: true
+              size: 4
+          context:
+            enabled: false
+            variable_selector: []
+          vision:
+            enabled: false
+          variables: []
+        id: "router"
+        position:
+          x: 300
+          y: 300
+        positionAbsolute:
+          x: 300
+          y: 300
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Parse Plan"
+          type: "code"
+          selected: false
+          code: |-
+            # Dify Code node: "Parse Plan"
+            # Inputs:  plan_text (string) = ผลลัพธ์ของ LLM "Router"
+            #          query (string)     = sys.query
+            # Outputs: route, need_doc, need_api, api_backend, api_filters, doc_query (ทั้งหมดเป็น string)
+            import json
+
+            ROUTES = {"document", "api", "hybrid", "abstain"}
+            BACKENDS = {"calendar", "program", "admission", "internship", "advisor", "contact"}
+
+
+            def main(plan_text: str, query: str) -> dict:
+                data = {}
+                text = (plan_text or "").strip()
+                start, end = text.find("{"), text.rfind("}")
+                if start != -1 and end > start:
+                    try:
+                        data = json.loads(text[start:end + 1])
+                    except Exception:
+                        data = {}
+                if not isinstance(data, dict):
+                    data = {}
+
+                route = data.get("route") if data.get("route") in ROUTES else "document"
+                backend = data.get("api_backend") if data.get("api_backend") in BACKENDS else "none"
+
+                # ต้องใช้ API แต่ไม่มี backend ที่ถูกต้อง: ใช้เอกสารแทน
+                if route == "api" and backend == "none":
+                    route = "document"
+                if route == "hybrid" and backend == "none":
+                    route = "document"
+
+                filters = data.get("api_filters")
+                if not isinstance(filters, dict):
+                    filters = {}
+
+                doc_query = str(data.get("doc_query") or query or "").strip()[:300]
+
+                return {
+                    "route": route,
+                    "need_doc": "yes" if route in ("document", "hybrid") else "no",
+                    "need_api": "yes" if route in ("api", "hybrid") else "no",
+                    "api_backend": backend,
+                    "api_filters": json.dumps(filters, ensure_ascii=False),
+                    "doc_query": doc_query,
+                }
+
+          code_language: "python3"
+          variables:
+            - variable: "plan_text"
+              value_selector:
+                - "router"
+                - "text"
+              value_type: "string"
+            - variable: "query"
+              value_selector:
+                - "sys"
+                - "query"
+              value_type: "string"
+          outputs:
+            route:
+              type: "string"
+              children: null
+            need_doc:
+              type: "string"
+              children: null
+            need_api:
+              type: "string"
+              children: null
+            api_backend:
+              type: "string"
+              children: null
+            api_filters:
+              type: "string"
+              children: null
+            doc_query:
+              type: "string"
+              children: null
+        id: "parse_plan"
+        position:
+          x: 600
+          y: 300
+        positionAbsolute:
+          x: 600
+          y: 300
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Is Abstain"
+          type: "if-else"
+          selected: false
+          cases:
+            - case_id: "true"
+              id: "true"
+              logical_operator: "and"
+              conditions:
+                - id: "parse_plan-route-abstain"
+                  comparison_operator: "is"
+                  value: "abstain"
+                  varType: "string"
+                  variable_selector:
+                    - "parse_plan"
+                    - "route"
+        id: "is_abstain"
+        position:
+          x: 900
+          y: 300
+        positionAbsolute:
+          x: 900
+          y: 300
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Abstain Reply"
+          type: "answer"
+          selected: false
+          answer: |-
+            ขออภัย ไม่พบข้อมูลเรื่องนี้ในคู่มือการเรียนและฐานข้อมูลของคณะ จึงไม่สามารถตอบได้
+
+            ระบบตอบได้เฉพาะเรื่องการเรียน หลักสูตร ปฏิทินการศึกษา การรับสมัคร ฝึกงาน อาจารย์ที่ปรึกษา และช่องทางติดต่อคณะ หากต้องการข้อมูลเพิ่มเติม กรุณาติดต่อฝ่ายวิชาการของคณะ
+          variables: []
+        id: "abstain_reply"
+        position:
+          x: 1200
+          y: 120
+        positionAbsolute:
+          x: 1200
+          y: 120
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Need Doc"
+          type: "if-else"
+          selected: false
+          cases:
+            - case_id: "true"
+              id: "true"
+              logical_operator: "and"
+              conditions:
+                - id: "parse_plan-need_doc-yes"
+                  comparison_operator: "is"
+                  value: "yes"
+                  varType: "string"
+                  variable_selector:
+                    - "parse_plan"
+                    - "need_doc"
+        id: "need_doc"
+        position:
+          x: 1200
+          y: 420
+        positionAbsolute:
+          x: 1200
+          y: 420
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Search Handbook"
+          type: "knowledge-retrieval"
+          selected: false
+          dataset_ids: []
+          query_variable_selector:
+            - "parse_plan"
+            - "doc_query"
+          retrieval_mode: "multiple"
+          multiple_retrieval_config:
+            top_k: 4
+            score_threshold: 0.4
+            reranking_enable: false
+        id: "search_handbook"
+        position:
+          x: 1500
+          y: 340
+        positionAbsolute:
+          x: 1500
+          y: 340
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Empty Docs"
+          type: "code"
+          selected: false
+          code: |-
+
+            def main() -> dict:
+                return {"result": []}
+
+          code_language: "python3"
+          variables: []
+          outputs:
+            result:
+              type: "array[object]"
+              children: null
+        id: "empty_docs"
+        position:
+          x: 1500
+          y: 520
+        positionAbsolute:
+          x: 1500
+          y: 520
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Docs"
+          type: "variable-aggregator"
+          selected: false
+          output_type: "array[object]"
+          variables:
+            - - "search_handbook"
+              - "result"
+            - - "empty_docs"
+              - "result"
+        id: "docs"
+        position:
+          x: 1800
+          y: 420
+        positionAbsolute:
+          x: 1800
+          y: 420
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Need API"
+          type: "if-else"
+          selected: false
+          cases:
+            - case_id: "true"
+              id: "true"
+              logical_operator: "and"
+              conditions:
+                - id: "parse_plan-need_api-yes"
+                  comparison_operator: "is"
+                  value: "yes"
+                  varType: "string"
+                  variable_selector:
+                    - "parse_plan"
+                    - "need_api"
+        id: "need_api"
+        position:
+          x: 2100
+          y: 420
+        positionAbsolute:
+          x: 2100
+          y: 420
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Build API URL"
+          type: "code"
+          selected: false
+          code: |-
+            # Dify Code node: "Build API URL"
+            # Inputs:  api_backend (string), api_filters (string, JSON)
+            # Outputs: path (string)  เช่น "academic_calendar?semester=eq.2&order=start_date.asc&limit=5"
+            #          table (string)
+            # ใช้เฉพาะตารางและคอลัมน์ที่อนุญาตไว้ด้านล่าง เพื่อไม่ให้ LLM สร้าง query อื่นได้
+            import json
+            from urllib.parse import quote
+
+            BACKENDS = {
+                # backend: (ตาราง, {คอลัมน์: วิธีกรอง}, การเรียงลำดับ)
+                "calendar": ("academic_calendar", {"academic_year": "eq", "semester": "eq", "event": "ilike"}, "start_date.asc"),
+                "program": ("programs", {"major_name": "ilike", "major_code": "eq"}, "major_name.asc"),
+                "admission": ("admissions", {"round_name": "ilike", "academic_year": "eq"}, "open_date.asc"),
+                "internship": ("internships", {"type": "ilike"}, "type.asc"),
+                "advisor": ("advisors", {"major_name": "ilike", "year_level": "eq"}, "year_level.asc"),
+                "contact": ("contacts", {"unit": "ilike"}, "unit.asc"),
+            }
+
+
+            def main(api_backend: str, api_filters: str) -> dict:
+                if api_backend not in BACKENDS:
+                    return {"path": "contacts?limit=0", "table": "none"}
+
+                table, allowed, order = BACKENDS[api_backend]
+                try:
+                    filters = json.loads(api_filters or "{}")
+                except Exception:
+                    filters = {}
+                if not isinstance(filters, dict):
+                    filters = {}
+
+                parts = []
+                for column, op in allowed.items():
+                    value = filters.get(column)
+                    if value is None or str(value).strip() == "":
+                        continue
+                    value = str(value).strip()[:60]
+                    if op == "eq":
+                        parts.append(f"{column}=eq.{quote(value, safe='')}")
+                    else:
+                        cleaned = value.replace("*", "").replace(",", " ").replace("(", " ").replace(")", " ")
+                        parts.append(f"{column}=ilike.{quote('*' + cleaned + '*', safe='*')}")
+
+                parts.append(f"order={order}")
+                parts.append("limit=5")
+                return {"path": f"{table}?" + "&".join(parts), "table": table}
+
+          code_language: "python3"
+          variables:
+            - variable: "api_backend"
+              value_selector:
+                - "parse_plan"
+                - "api_backend"
+              value_type: "string"
+            - variable: "api_filters"
+              value_selector:
+                - "parse_plan"
+                - "api_filters"
+              value_type: "string"
+          outputs:
+            path:
+              type: "string"
+              children: null
+            table:
+              type: "string"
+              children: null
+        id: "build_api_url"
+        position:
+          x: 2400
+          y: 340
+        positionAbsolute:
+          x: 2400
+          y: 340
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Query Database"
+          type: "http-request"
+          selected: false
+          method: "get"
+          url: "{{#env.SUPABASE_URL#}}/rest/v1/{{#build_api_url.path#}}"
+          authorization:
+            type: "no-auth"
+            config: null
+          headers: |-
+            apikey:{{#env.SUPABASE_ANON_KEY#}}
+            Authorization:Bearer {{#env.SUPABASE_ANON_KEY#}}
+          params: ""
+          body:
+            type: "none"
+            data: []
+          timeout:
+            connect: 5
+            read: 10
+            write: 10
+            max_connect_timeout: 0
+            max_read_timeout: 0
+            max_write_timeout: 0
+          variables: []
+        id: "query_database"
+        position:
+          x: 2700
+          y: 340
+        positionAbsolute:
+          x: 2700
+          y: 340
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Empty API"
+          type: "code"
+          selected: false
+          code: |-
+
+            def main() -> dict:
+                return {"body": "", "table": ""}
+
+          code_language: "python3"
+          variables: []
+          outputs:
+            body:
+              type: "string"
+              children: null
+            table:
+              type: "string"
+              children: null
+        id: "empty_api"
+        position:
+          x: 2700
+          y: 520
+        positionAbsolute:
+          x: 2700
+          y: 520
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "API"
+          type: "variable-aggregator"
+          selected: false
+          output_type: "string"
+          variables:
+            - - "query_database"
+              - "body"
+            - - "empty_api"
+              - "body"
+          advanced_settings:
+            group_enabled: true
+            groups:
+              - groupId: "body"
+                group_name: "body"
+                output_type: "string"
+                variables:
+                  - - "query_database"
+                    - "body"
+                  - - "empty_api"
+                    - "body"
+              - groupId: "table"
+                group_name: "table"
+                output_type: "string"
+                variables:
+                  - - "build_api_url"
+                    - "table"
+                  - - "empty_api"
+                    - "table"
+        id: "api"
+        position:
+          x: 3000
+          y: 420
+        positionAbsolute:
+          x: 3000
+          y: 420
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Evidence Gate"
+          type: "code"
+          selected: false
+          code: |-
+            # Dify Code node: "Evidence Gate"
+            # Inputs:  route (string)              จาก Parse Plan
+            #          doc_result (array[object])  จาก Variable Aggregator "Docs"
+            #          api_body (string)           จาก Variable Aggregator "API"
+            #          api_backend (string)        จาก Parse Plan
+            #          api_table (string)          จาก Build API URL (หรือ "" ถ้าไม่ได้เรียก)
+            # Outputs: gate ("pass" | "fail"), gate_text, evidence_text (ส่งให้ LLM), evidence_json (ส่งให้หน้าเว็บ)
+            import json
+
+            MIN_DOC_SCORE = 0.45   # ชิ้นเอกสารที่คะแนนต่ำกว่านี้ไม่นับเป็นหลักฐาน ปรับได้หลังทดสอบ
+            MAX_DOCS = 4
+            MAX_ROWS = 5
+
+
+            def _score(meta):
+                try:
+                    return float(meta.get("score"))
+                except (TypeError, ValueError):
+                    return None
+
+
+            def main(route: str, doc_result: list, api_body: str, api_backend: str, api_table: str) -> dict:
+                evidence = []
+                lines = []
+
+                # ---- หลักฐานจากเอกสาร (Knowledge Retrieval) ----
+                for chunk in (doc_result or [])[:MAX_DOCS]:
+                    if not isinstance(chunk, dict):
+                        continue
+                    meta = chunk.get("metadata") or {}
+                    score = _score(meta)
+                    if score is not None and score < MIN_DOC_SCORE:
+                        continue
+                    content = str(chunk.get("content") or "").strip()
+                    if not content:
+                        continue
+                    ref = f"E{len(evidence) + 1}"
+                    title = chunk.get("title") or meta.get("document_name") or "คู่มือการเรียน"
+                    segment = str(meta.get("segment_id") or "")[:8]
+                    evidence.append({
+                        "kind": "doc",
+                        "ref": ref,
+                        "id": f"DOC-{segment}" if segment else ref,
+                        "title": title,
+                        "snip": content[:300],
+                        "meta": f"คะแนนความเกี่ยวข้อง {score:.2f}" if score is not None else "",
+                    })
+                    lines.append(f"[{ref}] (เอกสาร: {title})\n{content}")
+
+                # ---- หลักฐานจากฐานข้อมูล (HTTP Request ไป Supabase) ----
+                rows = []
+                if api_body:
+                    try:
+                        parsed = json.loads(api_body)
+                        if isinstance(parsed, list):
+                            rows = [r for r in parsed if isinstance(r, dict)][:MAX_ROWS]
+                    except Exception:
+                        rows = []
+                for row in rows:
+                    ref = f"E{len(evidence) + 1}"
+                    shown = {k: v for k, v in row.items() if k != "id" and v not in (None, "")}
+                    as_json = json.dumps(shown, ensure_ascii=False, indent=2)
+                    evidence.append({
+                        "kind": "api",
+                        "ref": ref,
+                        "id": f"API-{api_backend}-{row.get('id', '')}",
+                        "title": f"ฐานข้อมูล · {api_backend}",
+                        "json": as_json,
+                        "meta": f"ตาราง {api_table}",
+                    })
+                    lines.append(f"[{ref}] (ฐานข้อมูล {api_table})\n{as_json}")
+
+                has_doc = any(e["kind"] == "doc" for e in evidence)
+                has_api = any(e["kind"] == "api" for e in evidence)
+                passed = has_doc or has_api
+
+                # เส้นทางที่ใช้จริงหลังตรวจหลักฐาน
+                if not passed:
+                    final_route = "abstain"
+                elif has_doc and has_api:
+                    final_route = "hybrid"
+                elif has_doc:
+                    final_route = "document"
+                else:
+                    final_route = "api"
+
+                if not passed:
+                    gate_text = "ไม่พบหลักฐานที่เกี่ยวข้อง ระบบจึงงดตอบ"
+                elif route == "hybrid" and not (has_doc and has_api):
+                    gate_text = "พบหลักฐานจากแหล่งเดียว ตอบได้บางส่วน"
+                else:
+                    gate_text = f"พบหลักฐาน {len(evidence)} รายการ"
+
+                backends = (["document"] if has_doc else []) + ([api_backend] if has_api else [])
+                payload = {
+                    "route": final_route,
+                    "backends": backends,
+                    "evidence": evidence,
+                    "gate": {"pass": passed, "text": gate_text},
+                }
+                return {
+                    "gate": "pass" if passed else "fail",
+                    "gate_text": gate_text,
+                    "evidence_text": "\n\n".join(lines),
+                    "evidence_json": json.dumps(payload, ensure_ascii=False),
+                }
+
+          code_language: "python3"
+          variables:
+            - variable: "route"
+              value_selector:
+                - "parse_plan"
+                - "route"
+              value_type: "string"
+            - variable: "doc_result"
+              value_selector:
+                - "docs"
+                - "output"
+              value_type: "array[object]"
+            - variable: "api_body"
+              value_selector:
+                - "api"
+                - "body"
+                - "output"
+              value_type: "string"
+            - variable: "api_backend"
+              value_selector:
+                - "parse_plan"
+                - "api_backend"
+              value_type: "string"
+            - variable: "api_table"
+              value_selector:
+                - "api"
+                - "table"
+                - "output"
+              value_type: "string"
+          outputs:
+            gate:
+              type: "string"
+              children: null
+            gate_text:
+              type: "string"
+              children: null
+            evidence_text:
+              type: "string"
+              children: null
+            evidence_json:
+              type: "string"
+              children: null
+        id: "evidence_gate"
+        position:
+          x: 3300
+          y: 420
+        positionAbsolute:
+          x: 3300
+          y: 420
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Has Evidence"
+          type: "if-else"
+          selected: false
+          cases:
+            - case_id: "true"
+              id: "true"
+              logical_operator: "and"
+              conditions:
+                - id: "evidence_gate-gate-pass"
+                  comparison_operator: "is"
+                  value: "pass"
+                  varType: "string"
+                  variable_selector:
+                    - "evidence_gate"
+                    - "gate"
+        id: "has_evidence"
+        position:
+          x: 3600
+          y: 420
+        positionAbsolute:
+          x: 3600
+          y: 420
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Answer Generator"
+          type: "llm"
+          selected: false
+          model:
+            provider: "langgenius/openai/openai"
+            name: "gpt-4o-mini"
+            mode: "chat"
+            completion_params:
+              temperature: 0.2
+              max_tokens: 600
+          prompt_template:
+            - role: "system"
+              text: |-
+                คุณคือ MBS ChatBot ผู้ช่วยตอบคำถามของนิสิตคณะการบัญชีและการจัดการ
+
+                กติกา
+                1. ตอบโดยใช้เฉพาะข้อมูลใน <หลักฐาน> เท่านั้น ห้ามใช้ความรู้ภายนอก
+                2. ห้ามเดาหรือแต่งตัวเลข วันที่ ชื่อบุคคล เบอร์โทร หรืออีเมล ถ้าไม่มีในหลักฐานให้บอกว่าไม่พบข้อมูล
+                3. ใส่เลขหลักฐานท้ายประโยคที่ใช้ข้อมูลนั้น เช่น [E1] หรือ [E1][E2]
+                4. ถ้าหลักฐานตอบได้บางส่วน ให้ตอบเฉพาะส่วนที่มีหลักฐาน แล้วบอกว่าส่วนที่เหลือไม่พบข้อมูล และแนะนำให้ติดต่อฝ่ายวิชาการของคณะ
+                5. ตอบเป็นภาษาไทย สุภาพ กระชับ ไม่เกิน 150 คำ ถ้าเป็นขั้นตอนให้เขียนเป็นข้อ 1. 2. 3.
+                6. ใช้ข้อความธรรมดา ห้ามใช้ HTML หรือ Markdown ตาราง
+
+                <หลักฐาน>
+                {{#evidence_gate.evidence_text#}}
+                </หลักฐาน>
+            - role: "user"
+              text: "{{#sys.query#}}"
+          context:
+            enabled: false
+            variable_selector: []
+          vision:
+            enabled: false
+          variables: []
+        id: "answer_generator"
+        position:
+          x: 3900
+          y: 340
+        positionAbsolute:
+          x: 3900
+          y: 340
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "Reply"
+          type: "answer"
+          selected: false
+          answer: "{{#answer_generator.text#}}"
+          variables: []
+        id: "reply"
+        position:
+          x: 4200
+          y: 340
+        positionAbsolute:
+          x: 4200
+          y: 340
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+      - data:
+          desc: ""
+          title: "No Evidence Reply"
+          type: "answer"
+          selected: false
+          answer: |-
+            ขออภัย ไม่พบข้อมูลเรื่องนี้ในคู่มือการเรียนและฐานข้อมูลของคณะ จึงไม่สามารถตอบได้
+
+            ระบบตอบได้เฉพาะเรื่องการเรียน หลักสูตร ปฏิทินการศึกษา การรับสมัคร ฝึกงาน อาจารย์ที่ปรึกษา และช่องทางติดต่อคณะ หากต้องการข้อมูลเพิ่มเติม กรุณาติดต่อฝ่ายวิชาการของคณะ
+          variables: []
+        id: "no_evidence_reply"
+        position:
+          x: 3900
+          y: 560
+        positionAbsolute:
+          x: 3900
+          y: 560
+        sourcePosition: "right"
+        targetPosition: "left"
+        type: "custom"
+        width: 244
+    viewport:
+      x: 0
+      y: 0
+      zoom: 0.55

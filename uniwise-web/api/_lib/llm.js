@@ -1,0 +1,169 @@
+// LLM and embedding providers: OpenAI or Gemini, chosen by environment variables.
+//   LLM_PROVIDER    = "openai" (default) | "gemini"     ใช้สำหรับ Router และการตอบ
+//   EMBED_PROVIDER  = ค่าเริ่มต้นเท่ากับ LLM_PROVIDER    ใช้สำหรับ embedding (ต้องตรงกับตอน ingest)
+// Called with plain fetch so the project needs no npm dependencies.
+
+export const EMBED_DIM = 768;
+
+export class ProviderError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function env(name, fallback) {
+  const v = process.env[name];
+  if (v) return v;
+  if (fallback !== undefined) return fallback;
+  throw new ProviderError(500, `Missing environment variable ${name}`);
+}
+
+const llmProvider = () => env('LLM_PROVIDER', 'openai').toLowerCase();
+const embedProvider = () => (process.env.EMBED_PROVIDER || llmProvider()).toLowerCase();
+
+async function post(url, headers, body) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new ProviderError(res.status, `${url.split('?')[0]} → ${res.status} ${detail.slice(0, 300)}`);
+  }
+  return res;
+}
+
+// Reads a Server-Sent Events body and calls onData with each "data:" payload.
+async function readSSE(res, onData) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let nl;
+    while ((nl = buffer.indexOf('\n')) !== -1) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      if (line.startsWith('data:')) onData(line.slice(5).trim());
+    }
+  }
+  const rest = buffer.trim();
+  if (rest.startsWith('data:')) onData(rest.slice(5).trim());
+}
+
+// ---------------- OpenAI ----------------
+const OPENAI = 'https://api.openai.com/v1';
+const openaiAuth = () => ({ Authorization: `Bearer ${env('OPENAI_API_KEY')}` });
+const openaiModel = () => env('OPENAI_MODEL', 'gpt-4o-mini');
+
+async function openaiJSON(system, messages) {
+  const res = await post(`${OPENAI}/chat/completions`, openaiAuth(), {
+    model: openaiModel(),
+    temperature: 0,
+    max_tokens: 400,
+    response_format: { type: 'json_object' },
+    messages: [{ role: 'system', content: system }, ...messages],
+  });
+  const json = await res.json();
+  return json.choices?.[0]?.message?.content || '';
+}
+
+async function openaiStream(system, messages, onDelta) {
+  const res = await post(`${OPENAI}/chat/completions`, openaiAuth(), {
+    model: openaiModel(),
+    temperature: 0.2,
+    max_tokens: 800,
+    stream: true,
+    messages: [{ role: 'system', content: system }, ...messages],
+  });
+  let full = '';
+  await readSSE(res, data => {
+    if (!data || data === '[DONE]') return;
+    const text = JSON.parse(data).choices?.[0]?.delta?.content;
+    if (text) { full += text; onDelta(text); }
+  });
+  return full;
+}
+
+async function openaiEmbed(texts) {
+  const res = await post(`${OPENAI}/embeddings`, openaiAuth(), {
+    model: env('OPENAI_EMBED_MODEL', 'text-embedding-3-small'),
+    input: texts,
+    dimensions: EMBED_DIM,
+  });
+  const json = await res.json();
+  return json.data.sort((a, b) => a.index - b.index).map(d => d.embedding);
+}
+
+// ---------------- Gemini ----------------
+const GEMINI = 'https://generativelanguage.googleapis.com/v1beta';
+const geminiAuth = () => ({ 'x-goog-api-key': env('GEMINI_API_KEY') });
+const geminiModel = () => env('GEMINI_MODEL', 'gemini-3.5-flash-lite');
+const geminiContents = messages => messages.map(m => ({
+  role: m.role === 'assistant' ? 'model' : 'user',
+  parts: [{ text: m.content }],
+}));
+const geminiText = json => (json.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+
+async function geminiJSON(system, messages) {
+  const res = await post(`${GEMINI}/models/${geminiModel()}:generateContent`, geminiAuth(), {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: geminiContents(messages),
+    generationConfig: { temperature: 0, maxOutputTokens: 2048, responseMimeType: 'application/json' },
+  });
+  return geminiText(await res.json());
+}
+
+async function geminiStream(system, messages, onDelta) {
+  const res = await post(`${GEMINI}/models/${geminiModel()}:streamGenerateContent?alt=sse`, geminiAuth(), {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: geminiContents(messages),
+    generationConfig: { temperature: 0.2, maxOutputTokens: 4096 },
+  });
+  let full = '';
+  await readSSE(res, data => {
+    if (!data) return;
+    const text = geminiText(JSON.parse(data));
+    if (text) { full += text; onDelta(text); }
+  });
+  return full;
+}
+
+async function geminiEmbed(texts, kind) {
+  const model = env('GEMINI_EMBED_MODEL', 'gemini-embedding-001');
+  const res = await post(`${GEMINI}/models/${model}:batchEmbedContents`, geminiAuth(), {
+    requests: texts.map(text => ({
+      model: `models/${model}`,
+      content: { parts: [{ text }] },
+      taskType: kind === 'query' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT',
+      outputDimensionality: EMBED_DIM,
+    })),
+  });
+  const json = await res.json();
+  return json.embeddings.map(e => e.values);
+}
+
+// ---------------- Public API ----------------
+export function chatJSON(system, messages) {
+  return llmProvider() === 'gemini' ? geminiJSON(system, messages) : openaiJSON(system, messages);
+}
+
+export function chatStream(system, messages, onDelta) {
+  return llmProvider() === 'gemini' ? geminiStream(system, messages, onDelta) : openaiStream(system, messages, onDelta);
+}
+
+// kind: "query" for questions, "document" for handbook chunks
+export async function embed(texts, kind = 'query') {
+  const out = [];
+  for (let i = 0; i < texts.length; i += 50) {
+    const batch = texts.slice(i, i + 50);
+    out.push(...(embedProvider() === 'gemini' ? await geminiEmbed(batch, kind) : await openaiEmbed(batch)));
+  }
+  return out;
+}
+
+export const providerInfo = () => ({ llm: llmProvider(), embed: embedProvider() });
