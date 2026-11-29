@@ -185,7 +185,8 @@ export default async function handler(req, res) {
         docs = await searchHandbook(vector, searchTerms(plan.docQuery), 6);
       } catch (err) {
         console.error('[chat] handbook search failed:', err.message);
-        if (err.status === 429) throw err;
+        // Quota or provider overload: say "busy" rather than answering "not found" without searching.
+        if (err.status === 429 || err.status === 503) throw err;
       }
     }
     if (plan.needApi) {
@@ -232,7 +233,8 @@ export default async function handler(req, res) {
     await finish(meta, text);
   } catch (err) {
     console.error('[chat] failed:', err);
-    const code = err?.status === 429 ? 'busy' : 'server';
+    // 429 = our quota, 503 = the AI provider is overloaded: both clear up if the user waits a little.
+    const code = err?.status === 429 || err?.status === 503 ? 'busy' : 'server';
     await logChat({
       sessionId, question, cached: false, route: 'error', backends: [], gatePass: false,
       latencyMs: Date.now() - startedAt, error: `${code}: ${String(err?.message || err).slice(0, 200)}`,

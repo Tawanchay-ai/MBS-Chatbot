@@ -22,17 +22,27 @@ function env(name, fallback) {
 const llmProvider = () => env('LLM_PROVIDER', 'openai').toLowerCase();
 const embedProvider = () => (process.env.EMBED_PROVIDER || llmProvider()).toLowerCase();
 
+// Provider overload or hiccup (e.g. Gemini 503 "high demand") usually clears within a second or two,
+// so these are retried. 429 (our own quota) is not retried: waiting a moment would not help.
+const RETRY_STATUS = new Set([500, 502, 503, 504]);
+const RETRY_DELAYS_MS = [700, 1800];
+
 async function post(url, headers, body) {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) return res;
     const detail = await res.text().catch(() => '');
+    if (RETRY_STATUS.has(res.status) && attempt < RETRY_DELAYS_MS.length) {
+      console.warn(`[llm] ${res.status} from ${url.split('?')[0]}, retrying (${attempt + 1})`);
+      await new Promise(r => setTimeout(r, RETRY_DELAYS_MS[attempt]));
+      continue;
+    }
     throw new ProviderError(res.status, `${url.split('?')[0]} → ${res.status} ${detail.slice(0, 300)}`);
   }
-  return res;
 }
 
 // Reads a Server-Sent Events body and calls onData with each "data:" payload.
