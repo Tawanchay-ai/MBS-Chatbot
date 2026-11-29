@@ -154,8 +154,9 @@ export default async function handler(req, res) {
       if (!history.length) cacheSet(planCache, qKey, plan);
     }
 
-    const answerKey = `${qKey}|${JSON.stringify(plan)}`;
-    const cached = cacheGet(answerCache, answerKey);
+    // Follow-up answers depend on the earlier messages, so only questions without history use the answer cache.
+    const answerKey = history.length ? null : `${qKey}|${JSON.stringify(plan)}`;
+    const cached = answerKey ? cacheGet(answerCache, answerKey) : undefined;
     console.log('[chat] plan', JSON.stringify(plan), planFromCache ? '(plan cached)' : '', cached ? '(answer cached)' : '');
     if (cached) {
       send({ type: 'meta', ...cached.meta });
@@ -165,7 +166,7 @@ export default async function handler(req, res) {
 
     if (plan.route === 'abstain') {
       const meta = { route: 'abstain', backends: [], evidence: [], gate: { pass: false, text: 'เรื่องนี้อยู่นอกขอบเขตของระบบ' } };
-      cacheSet(answerCache, answerKey, { meta, text: ABSTAIN_TEXT });
+      if (answerKey) cacheSet(answerCache, answerKey, { meta, text: ABSTAIN_TEXT });
       send({ type: 'meta', ...meta });
       send({ type: 'delta', text: ABSTAIN_TEXT });
       await finish(meta, ABSTAIN_TEXT);
@@ -221,12 +222,13 @@ export default async function handler(req, res) {
       return;
     }
 
-    // 4. Answer from the evidence only
+    // 4. Answer from the evidence only. Earlier messages are included so follow-ups
+    // ("แล้วหอหญิงล่ะ") are understood; facts still come from the evidence alone.
     send({ type: 'step', key: 'answer' });
-    const text = await chatStream(answerSystem(result.evidenceText), [{ role: 'user', content: question }], piece => {
+    const text = await chatStream(answerSystem(result.evidenceText), [...history, { role: 'user', content: question }], piece => {
       send({ type: 'delta', text: piece });
     });
-    if (text.trim()) cacheSet(answerCache, answerKey, { meta, text });
+    if (text.trim() && answerKey) cacheSet(answerCache, answerKey, { meta, text });
     await finish(meta, text);
   } catch (err) {
     console.error('[chat] failed:', err);

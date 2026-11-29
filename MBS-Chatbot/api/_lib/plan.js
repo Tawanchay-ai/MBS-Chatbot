@@ -1,6 +1,7 @@
 // Routing plan, database query building and the Evidence Gate.
 
 const ROUTES = new Set(['document', 'api', 'hybrid', 'abstain']);
+const MAX_API_ROWS = 25;
 
 // backend → table, allowed filters (column: operator), ordering
 export const BACKENDS = {
@@ -68,7 +69,10 @@ export function buildApiPath(apiBackend, apiFilters, { textFilters = true } = {}
       parts.push(`${column}=ilike.*${encodeURIComponent(cleaned)}*`);
     }
   }
-  parts.push(`order=${spec.order}`, `limit=${textFilters ? 5 : 12}`);
+  // A specific filter needs only a few rows; "list everything" questions need the whole table
+  // (the largest tables hold about 20 rows).
+  const filtered = parts.length > 0;
+  parts.push(`order=${spec.order}`, `limit=${filtered && textFilters ? 5 : MAX_API_ROWS}`);
   return { path: `${spec.table}?${parts.join('&')}`, table: spec.table };
 }
 
@@ -93,7 +97,7 @@ export function evidenceGate({ route, docs = [], rows = [], apiBackend = 'none',
     lines.push(`[${ref}] (เอกสาร: ${title})\n${chunk.content}`);
   }
 
-  for (const row of (Array.isArray(rows) ? rows : []).filter(r => r && typeof r === 'object').slice(0, 12)) {
+  for (const row of (Array.isArray(rows) ? rows : []).filter(r => r && typeof r === 'object').slice(0, MAX_API_ROWS)) {
     const ref = `E${evidence.length + 1}`;
     const shown = Object.fromEntries(Object.entries(row).filter(([k, v]) => k !== 'id' && v !== null && v !== ''));
     const json = JSON.stringify(shown, null, 2);
