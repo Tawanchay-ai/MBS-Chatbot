@@ -30,6 +30,10 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
           เต็มจอ
         </button>
+        <button class="btn history-btn" id="historyBtn" type="button" aria-controls="sidePane" aria-expanded="false">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+          ประวัติ
+        </button>
         <button class="btn" id="newChat" type="button">
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
           แชทใหม่
@@ -38,8 +42,13 @@
     </header>
 
     <div class="main">
-      <aside class="pane side" aria-label="ประวัติแชท">
-        <div class="pane-head" id="sideHead">ประวัติแชท</div>
+      <aside class="pane side" id="sidePane" aria-label="ประวัติแชท">
+        <div class="pane-head side-head">
+          <span>ประวัติแชท</span>
+          <button class="drawer-close" id="drawerClose" type="button" aria-label="ปิดประวัติแชท">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
         <div class="pane-body">
           <div class="history-section" id="historySection">
             <ul class="history" id="history" aria-label="แชทก่อนหน้า"></ul>
@@ -76,6 +85,7 @@
       </section>
     </div>
   </div>
+  <div class="drawer-backdrop" id="drawerBackdrop" aria-hidden="true"></div>
   <div class="toast" id="toast" role="status" hidden></div>
   <div class="sr-only" id="srStatus" role="status" aria-live="polite"></div>
   <div class="idle-overlay" id="idleOverlay" role="alertdialog" aria-labelledby="idleTitle" hidden>

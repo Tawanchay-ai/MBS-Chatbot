@@ -55,6 +55,7 @@
     if (c.session) api.setSession(c.session); else api.newSession();
     renderHistory();
     render();
+    closeDrawer(false);
     input.focus();
   }
 
@@ -429,6 +430,28 @@
   chat.addEventListener('scroll', hideTip, { passive: true });
 
   $('newChat').addEventListener('click', () => { if (!busy) { api.newSession(); seed(); } });
+
+  // ---------- History drawer on phones ----------
+  const historyBtn = $('historyBtn');
+  const phone = window.matchMedia('(max-width: 760px)');
+  function openDrawer() {
+    renderHistory();
+    document.body.classList.add('drawer-open');
+    historyBtn.setAttribute('aria-expanded', 'true');
+    const first = document.querySelector('#sidePane .hist-open') || $('drawerClose');
+    setTimeout(() => first.focus(), 50);
+  }
+  function closeDrawer(returnFocus = true) {
+    if (!document.body.classList.contains('drawer-open')) return;
+    document.body.classList.remove('drawer-open');
+    historyBtn.setAttribute('aria-expanded', 'false');
+    if (returnFocus) historyBtn.focus();
+  }
+  historyBtn.addEventListener('click', () => (document.body.classList.contains('drawer-open') ? closeDrawer() : openDrawer()));
+  $('drawerClose').addEventListener('click', () => closeDrawer());
+  $('drawerBackdrop').addEventListener('click', () => closeDrawer());
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+  phone.addEventListener('change', () => closeDrawer(false));
 
   function updateSend() {
     const len = input.value.length;

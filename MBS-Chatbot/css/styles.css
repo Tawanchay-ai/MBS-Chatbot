@@ -103,6 +103,15 @@ button { cursor: pointer; }
 }
 .btn:hover { border-color: var(--accent); }
 
+/* History drawer (phones only; on wider screens history is the left pane) */
+.history-btn, .drawer-close, .drawer-backdrop { display: none; }
+.side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.drawer-close {
+  place-items: center; width: 32px; height: 32px; margin: -8px -6px -8px 0;
+  border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted);
+}
+.drawer-close:hover { background: var(--surface-2); color: var(--fg); }
+
 /* ---------- Main grid ---------- */
 .main {
   min-height: 0;
@@ -253,7 +262,7 @@ button { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .icon-btn { transition: none; } }
 
 .tooltip {
-  position: fixed; z-index: 50;
+  position: fixed; z-index: 58;
   max-width: 220px;
   background: var(--fg); color: var(--bg);
   font-size: .8125rem; line-height: 1.3;
@@ -278,6 +287,7 @@ button { cursor: pointer; }
   border: 1.5px solid var(--accent); border-top-color: transparent; animation: spin .8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .side, .drawer-backdrop { transition: none !important; } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; border-top-color: var(--accent); } }
 
 /* Composer */
@@ -347,7 +357,7 @@ body:not(.kiosk) .suggest-row { display: flex; }
 
 /* Toast */
 .toast {
-  position: fixed; left: 50%;
+  position: fixed; z-index: 58; left: 50%;
   bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   background: var(--fg); color: var(--bg);
@@ -453,7 +463,25 @@ body.kiosk .count-badge { position: absolute; top: 4px; right: 10px; }
 @media (max-width: 760px) {
   .app { padding-block: 8px; gap: 8px; }
   .main { grid-template-columns: minmax(0, 1fr); }
-  .side { display: none; }
+  .history-btn { display: inline-flex; }
+  .side {
+    position: fixed; z-index: 55; top: 0; bottom: 0; left: 0;
+    width: min(320px, 86vw);
+    padding-top: env(safe-area-inset-top);
+    border-radius: 0 var(--r-lg) var(--r-lg) 0; border-left: 0;
+    transform: translateX(-105%); visibility: hidden;
+    transition: transform .22s ease, visibility 0s linear .22s;
+  }
+  body.drawer-open .side { transform: none; visibility: visible; transition: transform .22s ease; }
+  .drawer-close { display: grid; }
+  .drawer-backdrop {
+    display: block; position: fixed; inset: 0; z-index: 54;
+    background: rgba(5, 10, 18, .5); opacity: 0; pointer-events: none; transition: opacity .22s ease;
+  }
+  body.drawer-open .drawer-backdrop { opacity: 1; pointer-events: auto; }
+  body.drawer-open { overflow: hidden; }
+  .hist-open { padding-block: 10px; }
+  body.kiosk .history-btn, body.kiosk .side, body.kiosk .drawer-backdrop { display: none; }
   .suggest-row { display: flex; }
   .notice { order: 3; width: 100%; text-align: center; }
   .brand p { display: none; }
