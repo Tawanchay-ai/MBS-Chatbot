@@ -197,12 +197,11 @@
             : '<p>ทุกคำตอบบอกที่มาของข้อมูล ถ้าเรื่องที่ถามไม่มีในระบบ จะบอกตรง ๆ ว่าไม่พบ</p>'}
         </div></div></div>`;
       case 'pending': {
+        // One plain status line instead of the step list: "thinking" first, "almost done" from step 3 on.
         const secs = ((performance.now() - m.start) / 1000).toFixed(1);
-        const steps = m.steps.map((s, i) =>
-          `<li class="step ${i < m.at ? 'done' : i === m.at ? 'active' : ''}"><span class="dot"></span>${esc(s)}</li>`).join('');
+        const status = m.at >= 2 ? 'ใกล้เสร็จแล้ว…' : 'กำลังคิด…';
         return `<div class="msg bot">${AVATAR}<div class="bubble"><div class="progress">
-          <div class="progress-head"><strong>กำลังหาคำตอบ</strong><span data-elapsed>${secs} วินาที</span></div>
-          <ol class="steps">${steps}</ol>
+          <div class="progress-head"><span class="spinner" aria-hidden="true"></span><strong>${status}</strong><span data-elapsed>${secs} วินาที</span></div>
         </div></div></div>`;
       }
       case 'error':
