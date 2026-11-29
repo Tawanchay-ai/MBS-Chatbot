@@ -146,6 +146,11 @@ button { cursor: pointer; }
   border-radius: var(--r-md); padding: 8px 10px; font-size: .85rem; line-height: 1.45;
 }
 .sample:hover { border-color: var(--accent); background: var(--surface); }
+/* Suggested next questions under an answer */
+.follow-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.follow-label { font-size: .75rem; font-weight: 600; color: var(--muted); margin-right: 2px; }
+.sample.follow { padding: 6px 10px; font-size: .8125rem; border-radius: 999px; color: var(--accent); }
+body.kiosk .sample.follow { font-size: .95rem; padding: 10px 14px; }
 .history-section[hidden] { display: none; }
 .hist-empty { margin: 4px 10px; font-size: .8125rem; color: var(--muted); line-height: 1.5; }
 .hist-empty[hidden] { display: none; }

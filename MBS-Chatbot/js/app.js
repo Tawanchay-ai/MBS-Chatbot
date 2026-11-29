@@ -94,8 +94,27 @@
   const citeHTML = html => html.replace(/\[E(\d+)\]/g,
     (_, n) => `<button class="cite" type="button" data-cite="E${n}" aria-label="ดูแหล่งที่มาที่ ${n}">${n}</button>`);
   const textToHTML = t => citeHTML(esc(t)).split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
-  const bodyHTML = a => a.html ? a.html : textToHTML(a.text || '');
-  const plainText = a => (a.text || '').replace(/\s*\[E\d+\]/g, '').trim();
+
+  // The answer may end with "ถามต่อ: q1 | q2 | q3" (suggested next questions). It is split off and shown
+  // as buttons. While streaming, a half-written "ถาม..." line at the end is hidden too.
+  const FOLLOW = /\n*\s*ถามต่อ\s*[:：]([\s\S]*)$/;
+  function splitFollow(text) {
+    const t = String(text || '');
+    const m = t.match(FOLLOW);
+    if (!m) return { body: t.replace(/\n\s*ถ(?:า(?:ม(?:ต(?:่(?:อ)?)?)?)?)?\s*$/, ''), follows: [] };
+    const follows = m[1].split(/[|\n]/).map(s => s.replace(/^[\s\-•\d.]+/, '').replace(/\[E\d+\]/g, '').trim())
+      .filter(s => s && s.length <= 80).slice(0, 3);
+    return { body: t.slice(0, m.index).trimEnd(), follows };
+  }
+  const answerText = a => splitFollow(a.text).body;
+  const bodyHTML = a => a.html ? a.html : textToHTML(answerText(a));
+  const plainText = a => answerText(a).replace(/\s*\[E\d+\]/g, '').trim();
+  const followHTML = a => {
+    const { follows } = a.html ? { follows: [] } : splitFollow(a.text);
+    if (!follows.length) return '';
+    return `<div class="follow-row" aria-label="คำถามที่ถามต่อได้"><span class="follow-label">ถามต่อ</span>${
+      follows.map(q => `<button class="sample follow" type="button" data-fq="${esc(q)}">${esc(q)}</button>`).join('')}</div>`;
+  };
 
   // Plain Thai names for where an answer came from (shown to users instead of technical names).
   const SOURCE_LABEL = {
@@ -173,6 +192,7 @@
       <div class="answer">
         <div class="meta-row">${chipsHTML(a)}${m.sample ? '<span class="sample-tag">ตัวอย่างข้อความ</span>' : ''}</div>
         ${bodyHTML(a)}
+        ${followHTML(a)}
       </div>
       <div class="foot-row">
         <div class="actions">
@@ -212,7 +232,7 @@
         </div></div></div>`;
       case 'streaming':
         return `<div class="msg bot">${AVATAR}<div class="bubble"><div class="answer">
-          <div class="meta-row">${chipsHTML(m.data)}</div>${textToHTML(m.data.text)}<span class="caret" aria-hidden="true"></span>
+          <div class="meta-row">${chipsHTML(m.data)}</div>${textToHTML(answerText(m.data))}<span class="caret" aria-hidden="true"></span>
         </div></div></div>`;
       default:
         return `<div class="msg bot">${AVATAR}<div class="bubble" data-mid="${m.id}">${botHTML(m)}</div></div>`;
@@ -230,7 +250,7 @@
     return messages
       .filter(m => m.role === 'user' || (m.role === 'bot' && m.data && m.data.text))
       .slice(-4)
-      .map(m => (m.role === 'user' ? { role: 'user', content: m.text } : { role: 'assistant', content: m.data.text }));
+      .map(m => (m.role === 'user' ? { role: 'user', content: m.text } : { role: 'assistant', content: answerText(m.data) }));
   }
 
   // Re-render at most once per animation frame while an answer streams in.
@@ -349,6 +369,8 @@
       openChat(t.dataset.chat);
     } else if (t.dataset.delChat) {
       deleteChat(t.dataset.delChat);
+    } else if (t.dataset.fq) {
+      ask(t.dataset.fq);
     } else if (t.dataset.q) {
       const qa = D.QA[t.dataset.q];
       ask(qa.q, cfg.mode === 'mock' ? qa : undefined);
