@@ -93,7 +93,45 @@
   // [E1] in an answer becomes a small numbered button that opens that source.
   const citeHTML = html => html.replace(/\[E(\d+)\]/g,
     (_, n) => `<button class="cite" type="button" data-cite="E${n}" aria-label="ดูแหล่งที่มาที่ ${n}">${n}</button>`);
-  const textToHTML = t => citeHTML(esc(t)).split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
+  // Answers use a small subset of Markdown: **bold**, "1." and "- " lists, "### heading" lines and bare URLs.
+  // The text is escaped first, so only these few tags can ever appear.
+  const inlineHTML = s => s
+    .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(https?:\/\/[^\s<]+[^\s<.,)\]])/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+  function textToHTML(text) {
+    let html = '';
+    let para = [];
+    let list = null;
+    const flushPara = () => { if (para.length) { html += `<p>${para.join('<br>')}</p>`; para = []; } };
+    const flushList = () => {
+      if (!list) return;
+      const start = list.tag === 'ol' && list.start > 1 ? ` start="${list.start}"` : '';
+      html += `<${list.tag}${start}>${list.items.map(i => `<li>${i}</li>`).join('')}</${list.tag}>`;
+      list = null;
+    };
+    for (const raw of esc(text).split('\n')) {
+      const line = raw.trim();
+      let m;
+      if (!line) { flushPara(); flushList(); continue; }
+      if ((m = line.match(/^#{1,4}\s+(.+)$/))) {
+        flushPara(); flushList();
+        html += `<p class="ans-h">${m[1].replace(/\*\*/g, '')}</p>`;
+      } else if ((m = line.match(/^(\d+)[.)]\s+(.+)$/))) {
+        flushPara();
+        if (!list || list.tag !== 'ol') { flushList(); list = { tag: 'ol', start: +m[1], items: [] }; }
+        list.items.push(m[2]);
+      } else if ((m = line.match(/^[-•*]\s+(.+)$/))) {
+        flushPara();
+        if (!list || list.tag !== 'ul') { flushList(); list = { tag: 'ul', items: [] }; }
+        list.items.push(m[1]);
+      } else {
+        flushList();
+        para.push(line);
+      }
+    }
+    flushPara(); flushList();
+    return citeHTML(inlineHTML(html));
+  }
 
   // The answer may end with "ถามต่อ: q1 | q2 | q3" (suggested next questions). It is split off and shown
   // as buttons. While streaming, a half-written "ถาม..." line at the end is hidden too.
@@ -108,7 +146,7 @@
   }
   const answerText = a => splitFollow(a.text).body;
   const bodyHTML = a => a.html ? a.html : textToHTML(answerText(a));
-  const plainText = a => answerText(a).replace(/\s*\[E\d+\]/g, '').trim();
+  const plainText = a => answerText(a).replace(/\s*\[E\d+\]/g, '').replace(/\*\*/g, '').replace(/^#{1,4}\s+/gm, '').trim();
   const followHTML = a => {
     const { follows } = a.html ? { follows: [] } : splitFollow(a.text);
     if (!follows.length) return '';

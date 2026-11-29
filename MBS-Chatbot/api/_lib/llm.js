@@ -128,16 +128,23 @@ async function geminiJSON(system, messages) {
   return geminiText(await res.json());
 }
 
-async function geminiStream(system, messages, onDelta) {
+// reasoning: true turns on Gemini "thinking" for questions with several conditions.
+// It costs a little more time and tokens, so simple questions skip it. GEMINI_THINKING_LEVEL=off disables it.
+async function geminiStream(system, messages, onDelta, { reasoning = false } = {}) {
+  const level = env('GEMINI_THINKING_LEVEL', 'medium');
+  const generationConfig = { temperature: 0.2, maxOutputTokens: 4096 };
+  if (reasoning && level !== 'off') generationConfig.thinkingConfig = { thinkingLevel: level };
   const res = await post(`${GEMINI}/models/${geminiModel()}:streamGenerateContent?alt=sse`, geminiAuth(), {
     systemInstruction: { parts: [{ text: system }] },
     contents: geminiContents(messages),
-    generationConfig: { temperature: 0.2, maxOutputTokens: 4096 },
+    generationConfig,
   });
   let full = '';
   await readSSE(res, data => {
     if (!data) return;
-    const text = geminiText(JSON.parse(data));
+    const json = JSON.parse(data);
+    // Thought summaries (if the API ever sends them) are never shown to the user.
+    const text = (json.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
     if (text) { full += text; onDelta(text); }
   });
   return full;
@@ -162,8 +169,8 @@ export function chatJSON(system, messages) {
   return llmProvider() === 'gemini' ? geminiJSON(system, messages) : openaiJSON(system, messages);
 }
 
-export function chatStream(system, messages, onDelta) {
-  return llmProvider() === 'gemini' ? geminiStream(system, messages, onDelta) : openaiStream(system, messages, onDelta);
+export function chatStream(system, messages, onDelta, options = {}) {
+  return llmProvider() === 'gemini' ? geminiStream(system, messages, onDelta, options) : openaiStream(system, messages, onDelta);
 }
 
 // kind: "query" for questions, "document" for handbook chunks

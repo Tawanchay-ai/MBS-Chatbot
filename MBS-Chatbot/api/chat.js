@@ -228,7 +228,7 @@ export default async function handler(req, res) {
     send({ type: 'step', key: 'answer' });
     const text = await chatStream(answerSystem(result.evidenceText), [...history, { role: 'user', content: question }], piece => {
       send({ type: 'delta', text: piece });
-    });
+    }, { reasoning: plan.reasoning });
     if (text.trim() && answerKey) cacheSet(answerCache, answerKey, { meta, text });
     await finish(meta, text);
   } catch (err) {

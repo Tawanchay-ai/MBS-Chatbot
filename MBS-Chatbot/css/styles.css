@@ -218,8 +218,12 @@ body.kiosk .sample.follow { font-size: .95rem; padding: 10px 14px; }
 @media (prefers-reduced-motion: reduce) { .caret { animation: none; } }
 .answer p { margin: 0 0 .6em; }
 .answer p:last-child { margin-bottom: 0; }
-.answer ol, .answer ul { margin: .2em 0 .6em; padding-left: 1.3em; }
-.answer li { margin: .2em 0; }
+.answer ol, .answer ul { margin: .2em 0 .7em; padding-left: 1.4em; }
+.answer li { margin: .3em 0; line-height: 1.6; }
+.answer strong { font-weight: 700; color: var(--fg); }
+.answer .ans-h { margin: .9em 0 .25em; font-weight: 700; font-size: .9rem; color: var(--accent); }
+.answer .ans-h:first-child { margin-top: 0; }
+.answer a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .ph {
   font-family: var(--font-mono); font-size: .82em;
   background: var(--surface-2); border-radius: 4px; padding: 1px 5px;

@@ -39,6 +39,8 @@ export function planQuestion(planText, query) {
     apiBackend,
     apiFilters,
     docQuery,
+    // Several conditions at once, or a comparison/recommendation: the answer step thinks first.
+    reasoning: data.reasoning === true,
   };
 }
 
