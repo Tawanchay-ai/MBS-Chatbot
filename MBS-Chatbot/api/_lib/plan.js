@@ -1,5 +1,4 @@
 // Routing plan, database query building and the Evidence Gate.
-// Logic matches the Python versions that were tested earlier (dify/code/*.py).
 
 const ROUTES = new Set(['document', 'api', 'hybrid', 'abstain']);
 

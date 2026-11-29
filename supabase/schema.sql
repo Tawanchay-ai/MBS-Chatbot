@@ -1,6 +1,6 @@
--- MBS ChatBot: ตารางข้อมูลเชิงโครงสร้างที่ Dify เรียกผ่าน REST API ของ Supabase
+-- MBS ChatBot: ตารางข้อมูลเชิงโครงสร้างที่แชตบอตเรียกผ่าน REST API ของ Supabase
 -- วิธีใช้: Supabase Dashboard → SQL Editor → วางทั้งไฟล์ → Run
--- ทุกตารางเปิดให้ "อ่านอย่างเดียว" กับ anon key (ใช้ใน Dify) ส่วนการแก้ไขทำผ่าน Dashboard หรือ Admin เท่านั้น
+-- ทุกตารางเปิดให้ "อ่านอย่างเดียว" กับ anon key (ใช้ในแชตบอต) ส่วนการแก้ไขทำผ่าน Dashboard หรือ Admin เท่านั้น
 
 -- ปฏิทินการศึกษา (backend: calendar)
 create table if not exists academic_calendar (

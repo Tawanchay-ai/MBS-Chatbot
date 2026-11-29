@@ -4,7 +4,7 @@
 //       npm run ingest -- ../knowledge --dry-run      (ดูการแบ่งก้อนโดยไม่ส่งข้อมูล)
 //
 // การแบ่งก้อน: 1 ก้อน = 1 หัวข้อย่อย "## ..." ของแต่ละไฟล์ (หัวข้อย่อยมีชื่อเรื่องอยู่แล้ว)
-// ข้ามไฟล์ README.md และไฟล์ที่ขึ้นต้นด้วย "00-" (ไฟล์รวมที่เคยใช้กับ Dify)
+// ข้ามไฟล์ README.md และไฟล์ที่ขึ้นต้นด้วย "00-" (รายการตรวจสำหรับคนแก้ข้อมูล)
 // ต้องมี SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY และ key ของผู้ให้บริการ embedding ใน .env.local
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
