@@ -38,15 +38,17 @@
     </header>
 
     <div class="main">
-      <aside class="pane side" aria-label="หมวดข้อมูล">
-        <div class="pane-head">หมวดข้อมูล</div>
+      <aside class="pane side" aria-label="ประวัติแชท">
+        <div class="pane-head" id="sideHead">ประวัติแชท</div>
         <div class="pane-body">
-          <ul class="cats" id="cats"></ul>
-          <div class="side-section">
+          <div class="history-section" id="historySection">
+            <ul class="history" id="history" aria-label="แชทก่อนหน้า"></ul>
+            <p class="hist-empty" id="historyEmpty">ยังไม่มีแชทก่อนหน้า คำถามที่ถามจะเก็บไว้ที่นี่ในเครื่องนี้</p>
+          </div>
+          <div class="side-section samples-section kiosk-only">
             <h2 id="sampleHead">ตัวอย่างคำถาม</h2>
             <div class="samples" id="samples"></div>
           </div>
-          <p class="side-foot">ตอบได้เฉพาะเรื่องที่มีในคู่มือการเรียนและข้อมูลของคณะ ถ้าไม่มี จะแนะนำช่องทางติดต่อแทน</p>
           <div class="side-section qr-card kiosk-only">
             <h2>ถามต่อบนมือถือ</h2>
             <img src="/assets/qr-mbs-chatbot.svg" width="160" height="160" alt="QR code ไปที่ mbs-chatbot.vercel.app">
@@ -72,11 +74,6 @@
           <p class="privacy-note">เราเก็บคำถามไว้ปรับปรุงระบบ โดยไม่รู้ว่าใครเป็นคนถาม อย่าพิมพ์ชื่อ รหัสนิสิต หรือเบอร์โทรลงในคำถาม</p>
         </div>
       </section>
-
-      <aside class="pane evidence" aria-label="แหล่งที่มาของคำตอบ">
-        <div class="pane-head">แหล่งที่มาของคำตอบ</div>
-        <div class="ev-body" id="evPane"></div>
-      </aside>
     </div>
   </div>
   <div class="toast" id="toast" role="status" hidden></div>

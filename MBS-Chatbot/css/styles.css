@@ -1,6 +1,6 @@
 /* MBS ChatBot — styles
-   Layout: three panes on wide screens (หมวดข้อมูล | แชท | หลักฐาน),
-   chat-only with inline evidence on phones. */
+   Layout: chat history | chat on wide screens, chat only on phones.
+   Sources open inline under each answer. */
 
 /* Palette follows the faculty logo: ship blue (accent), sail yellow (documents), page grey (neutrals). */
 :root {
@@ -107,7 +107,7 @@ button { cursor: pointer; }
 .main {
   min-height: 0;
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr) 340px;
+  grid-template-columns: 250px minmax(0, 1fr);
   gap: 12px;
 }
 .pane {
@@ -126,16 +126,6 @@ button { cursor: pointer; }
 .pane-body { overflow-y: auto; min-height: 0; padding: 0 10px 14px; }
 
 /* Sidebar */
-.cats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.cat {
-  width: 100%;
-  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
-  text-align: left; border: 0; background: transparent;
-  padding: 8px 10px; border-radius: var(--r-md); font-size: .9rem;
-}
-.cat:hover { background: var(--surface-2); }
-.cat[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); font-weight: 600; }
-.cat code { font: 400 .8125rem var(--font-mono); color: var(--muted); }
 .side-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .side-section h2 {
   margin: 0 6px 8px; font: 600 .8125rem/1 var(--font-body);
@@ -147,6 +137,28 @@ button { cursor: pointer; }
   border-radius: var(--r-md); padding: 8px 10px; font-size: .85rem; line-height: 1.45;
 }
 .sample:hover { border-color: var(--accent); background: var(--surface); }
+.history-section[hidden] { display: none; }
+.hist-empty { margin: 4px 10px; font-size: .8125rem; color: var(--muted); line-height: 1.5; }
+.hist-empty[hidden] { display: none; }
+.history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.hist-item { position: relative; display: flex; align-items: stretch; border-radius: var(--r-md); }
+.hist-item:hover { background: var(--surface-2); }
+.hist-item.current { background: var(--accent-soft); }
+.hist-open {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;
+  text-align: left; border: 0; background: transparent; padding: 7px 4px 7px 10px; border-radius: var(--r-md);
+}
+.hist-title { font-size: .85rem; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-item.current .hist-title { font-weight: 600; }
+.hist-time { font-size: .72rem; color: var(--muted); }
+.hist-del {
+  flex: none; align-self: center; display: grid; place-items: center;
+  width: 28px; height: 28px; margin-right: 4px; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--muted); opacity: 0;
+}
+.hist-item:hover .hist-del, .hist-del:focus-visible { opacity: 1; }
+.hist-del:hover { color: var(--warn); background: var(--warn-soft); }
+@media (pointer: coarse) { .hist-del { opacity: 1; } }
 .side-foot { margin: 14px 6px 0; font-size: .8125rem; color: var(--muted); line-height: 1.5; }
 
 /* Chat */
@@ -233,7 +245,7 @@ button { cursor: pointer; }
   transition: background-color .15s, color .15s;
 }
 .icon-btn:hover { background: var(--surface-2); color: var(--fg); }
-.icon-btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.icon-btn[aria-pressed="true"], .icon-btn[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
 .icon-btn.fb[aria-pressed="true"] .icon { fill: var(--accent-soft); }
 .icon { display: block; flex: none; }
 .ev-btn { color: var(--accent); }
@@ -283,6 +295,7 @@ button { cursor: pointer; }
   display: none; gap: 6px; overflow-x: auto;
   padding: 0 14px 8px; scrollbar-width: none;
 }
+body:not(.kiosk) .suggest-row { display: flex; }
 .suggest-row .sample { flex: none; white-space: nowrap; font-size: .8rem; padding: 6px 10px; }
 .composer {
   border-top: 1px solid var(--line);
@@ -316,7 +329,6 @@ button { cursor: pointer; }
 .count.over { color: var(--warn); font-weight: 600; }
 
 /* Evidence pane */
-.ev-body { padding: 0 14px 16px; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .ev-q { font: 600 .95rem/1.45 var(--font-display); margin: 0; }
 .gate { display: flex; align-items: flex-start; gap: 8px; font-size: .82rem; line-height: 1.45; padding: 9px 11px; border-radius: var(--r-md); }
 .gate.pass { background: var(--accent-soft); }
@@ -395,11 +407,10 @@ body.kiosk { font-size: 17px; }
 body.kiosk .app { max-width: none; }
 body.kiosk .brand h1 { font-size: 1.5rem; }
 body.kiosk .logo { width: 52px; height: 52px; }
-body.kiosk .main { grid-template-columns: 300px minmax(0, 1fr) 340px; }
+body.kiosk .main { grid-template-columns: 300px minmax(0, 1fr); }
 /* Sidebar becomes the "tap a question" panel */
-body.kiosk .cats, body.kiosk .side-foot { display: none; }
 body.kiosk .side .pane-head { display: none; }
-body.kiosk .side .side-section:first-of-type { margin-top: 12px; padding-top: 0; border-top: 0; }
+body.kiosk .side .history-section + .side-section { margin-top: 12px; padding-top: 0; border-top: 0; }
 body.kiosk .side-section h2 { font-size: .85rem; }
 body.kiosk .sample {
   font-size: 1rem; padding: 14px 14px; border-radius: var(--r-lg);
@@ -443,7 +454,6 @@ body.kiosk .count-badge { position: absolute; top: 4px; right: 10px; }
 /* ---------- Responsive ---------- */
 @media (max-width: 1180px) {
   .main { grid-template-columns: 230px minmax(0, 1fr); }
-  .evidence { display: none; }
   body.kiosk .main { grid-template-columns: 280px minmax(0, 1fr); }
 }
 @media (max-width: 760px) {

@@ -6,16 +6,87 @@
   const MAX = cfg.maxQuestionLength;
 
   const $ = id => document.getElementById(id);
-  const chat = $('chat'), evPane = $('evPane'), input = $('q'), send = $('send'), count = $('count');
-  const wide = window.matchMedia('(min-width: 1181px)');
+  const chat = $('chat'), input = $('q'), send = $('send'), count = $('count');
   // Kiosk mode for the exhibition booth: open /kiosk (or add ?kiosk to the URL).
   const KIOSK = /^\/kiosk\/?$/.test(location.pathname) || new URLSearchParams(location.search).has('kiosk');
 
   let messages = [];
-  let selected = null;
   let busy = false;
   let uid = 0;
-  let activeCat = null;
+  let chatId = null; // id of the saved chat on screen; null until its first question is answered
+
+  // ---------- Chat history (this browser only, never sent anywhere) ----------
+  // Off in kiosk mode: the booth screen is shared, so one visitor must not see another's questions.
+  const HISTORY_KEY = 'mbs-chat-history-v1';
+  const HISTORY_MAX = 30;
+  const KEEP_ROLES = ['welcome', 'user', 'bot'];
+
+  function loadChats() {
+    try {
+      const list = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+      return Array.isArray(list) ? list : [];
+    } catch { return []; }
+  }
+  function storeChats(list) {
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, HISTORY_MAX))); } catch { /* storage full or blocked */ }
+  }
+
+  // Saves the chat on screen as the newest entry. Called after each answer and feedback change.
+  function saveChat() {
+    if (KIOSK) return;
+    const kept = messages.filter(m => KEEP_ROLES.includes(m.role))
+      .map(m => (m.role === 'bot' ? { ...m, inlineOpen: false } : m));
+    const firstQ = kept.find(m => m.role === 'user');
+    if (!firstQ) return;
+    if (!chatId) chatId = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const list = loadChats().filter(c => c.id !== chatId);
+    list.unshift({ id: chatId, title: firstQ.text.slice(0, 80), updated: Date.now(), session: api.getSession(), messages: kept });
+    storeChats(list);
+    renderHistory();
+  }
+
+  function openChat(id) {
+    if (busy || id === chatId) return;
+    const c = loadChats().find(x => x.id === id);
+    if (!c) { renderHistory(); return; }
+    chatId = c.id;
+    messages = c.messages;
+    uid = Math.max(uid, ...messages.map(m => m.id || 0));
+    if (c.session) api.setSession(c.session); else api.newSession();
+    renderHistory();
+    render();
+    input.focus();
+  }
+
+  function deleteChat(id) {
+    storeChats(loadChats().filter(c => c.id !== id));
+    if (id === chatId && !busy) seed(); else renderHistory();
+    toast('ลบแชทแล้ว');
+  }
+
+  const whenText = ts => {
+    const d = new Date(ts), now = new Date();
+    const time = d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+    if (d.toDateString() === now.toDateString()) return `วันนี้ ${time}`;
+    const y = new Date(now); y.setDate(now.getDate() - 1);
+    if (d.toDateString() === y.toDateString()) return `เมื่อวาน ${time}`;
+    return d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }) + ` ${time}`;
+  };
+
+  function renderHistory() {
+    const box = $('historySection');
+    if (KIOSK) { box.hidden = true; return; }
+    const list = loadChats();
+    $('historyEmpty').hidden = list.length > 0;
+    $('history').innerHTML = list.map(c => `
+      <li class="hist-item${c.id === chatId ? ' current' : ''}">
+        <button class="hist-open" type="button" data-chat="${esc(c.id)}"${c.id === chatId ? ' aria-current="true"' : ''}>
+          <span class="hist-title">${esc(c.title)}</span>
+          <span class="hist-time">${whenText(c.updated)}</span>
+        </button>
+        <button class="hist-del" type="button" data-del-chat="${esc(c.id)}" data-tip="ลบแชทนี้" aria-label="ลบแชท ${esc(c.title)}">${icon('trash')}</button>
+      </li>`).join('');
+  }
 
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // [E1] in an answer becomes a small numbered button that opens that source.
@@ -60,28 +131,15 @@
     return gate + (cards || '<p class="empty-ev">คำตอบนี้ไม่ได้ใช้ข้อมูลจากคู่มือหรือฐานข้อมูล</p>');
   }
 
-  function renderEvidencePane() {
-    const m = messages.find(x => x.id === selected && x.role === 'bot');
-    evPane.innerHTML = m
-      ? `<p class="ev-q">${esc(m.question)}</p>` + evidenceHTML(m.data)
-      : '<p class="empty-ev">กดไอคอนหนังสือหรือตัวเลขในคำตอบ เพื่อดูว่าข้อมูลมาจากไหน</p>';
-  }
-
-  // Shows one message's sources (side pane on wide screens, under the answer otherwise)
-  // and, when ref is given, scrolls to and highlights that source.
+  // Opens one answer's sources under the answer and, when ref is given, scrolls to and highlights that source.
   function openEvidence(m, ref) {
-    if (wide.matches) {
-      selected = m.id;
-      chat.querySelectorAll('[data-ev]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.ev === m.id)));
-      renderEvidencePane();
-    } else {
-      m.inlineOpen = true;
-      const bubble = chat.querySelector(`.bubble[data-mid="${m.id}"]`);
-      if (bubble) bubble.querySelector('.ev-inline').classList.add('open');
-    }
+    m.inlineOpen = true;
+    const bubble = chat.querySelector(`.bubble[data-mid="${m.id}"]`);
+    if (!bubble) return;
+    bubble.querySelector('.ev-inline').classList.add('open');
+    bubble.querySelector('[data-ev]').setAttribute('aria-expanded', 'true');
     if (!ref) return;
-    const scope = wide.matches ? evPane : chat.querySelector(`.bubble[data-mid="${m.id}"]`);
-    const card = scope && scope.querySelector(`.ev-card[data-ref="${ref}"]`);
+    const card = bubble.querySelector(`.ev-card[data-ref="${ref}"]`);
     if (card) {
       card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       card.classList.remove('flash');
@@ -98,6 +156,7 @@
     evidence: '<path d="M12 21V7"/><path d="m16 12 2 2 4-4"/><path d="M22 6V4a1 1 0 0 0-1-1h-5a4 4 0 0 0-4 4 4 4 0 0 0-4-4H3a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h6a3 3 0 0 1 3 3 3 3 0 0 1 3-3h6a1 1 0 0 0 1-1v-1.3"/>',
     copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
+    trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
     up: '<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>',
     down: '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>',
   };
@@ -116,7 +175,7 @@
       </div>
       <div class="foot-row">
         <div class="actions">
-          <button class="icon-btn ev-btn" type="button" data-ev="${m.id}" data-tip="${evTip}" aria-label="${evTip}" aria-pressed="${selected === m.id && wide.matches}">${icon('evidence')}${n ? `<span class="count-badge">${n}</span>` : ''}${label('ที่มา')}</button>
+          <button class="icon-btn ev-btn" type="button" data-ev="${m.id}" data-tip="${evTip}" aria-label="${evTip}" aria-expanded="${!!m.inlineOpen}">${icon('evidence')}${n ? `<span class="count-badge">${n}</span>` : ''}${label('ที่มา')}</button>
           <button class="icon-btn" type="button" data-copy="${m.id}" data-tip="คัดลอก" aria-label="คัดลอกคำตอบ">${icon('copy')}${label('คัดลอก')}</button>
           <button class="icon-btn fb" type="button" data-fb="up" data-id="${m.id}" data-tip="ตอบตรงคำถาม" aria-label="ตอบตรงคำถาม" aria-pressed="${m.fb === 'up'}">${icon('up')}${label('ตรง')}</button>
           <button class="icon-btn fb" type="button" data-fb="down" data-id="${m.id}" data-tip="ตอบไม่ตรงคำถาม" aria-label="ตอบไม่ตรงคำถาม" aria-pressed="${m.fb === 'down'}">${icon('down')}${label('ไม่ตรง')}</button>
@@ -163,7 +222,6 @@
   function render() {
     chat.innerHTML = messages.map(messageHTML).join('');
     chat.scrollTop = chat.scrollHeight;
-    renderEvidencePane();
   }
 
   // ---------- Asking ----------
@@ -228,7 +286,6 @@
         secs: (performance.now() - pending.start) / 1000,
         sample: cfg.mode === 'mock', inlineOpen: false,
       };
-      selected = next.id;
       const spoken = answer.html
         ? Object.assign(document.createElement('div'), { innerHTML: answer.html }).textContent
         : plainText(answer);
@@ -250,6 +307,7 @@
     busy = false;
     updateSend();
     render();
+    if (next.role === 'bot') saveChat();
   }
 
   // Removes a failed question and its error, then asks it again.
@@ -264,27 +322,22 @@
 
   function seed() {
     const ex = D.QA.exam;
+    chatId = null;
     messages = [{ id: ++uid, role: 'welcome' }];
     if (cfg.mode === 'mock') {
       messages.push({ id: ++uid, role: 'user', text: ex.q });
       const first = { id: ++uid, role: 'bot', question: ex.q, data: ex, secs: 17.7, sample: true, inlineOpen: false };
       messages.push(first);
-      selected = first.id;
-    } else {
-      selected = null;
     }
+    renderHistory();
     render();
   }
 
-  // ---------- Sidebar & suggestions ----------
-  function renderCats() {
-    $('cats').innerHTML = D.CATS.map(c =>
-      `<li><button class="cat" type="button" data-cat="${c.key}" aria-pressed="${activeCat === c.key}"><span>${c.label}</span></button></li>`).join('');
-    const cat = D.CATS.find(c => c.key === activeCat);
-    const keys = cat ? cat.samples : D.SAMPLE_ORDER;
-    $('sampleHead').textContent = cat ? `ตัวอย่างคำถาม · ${cat.label}` : 'ตัวอย่างคำถาม';
-    $('samples').innerHTML = keys.map(k => `<button class="sample" type="button" data-q="${k}">${D.QA[k].q}</button>`).join('');
-    $('suggestRow').innerHTML = D.SAMPLE_ORDER.map(k => `<button class="sample" type="button" data-q="${k}">${D.QA[k].q}</button>`).join('');
+  // ---------- Sample questions (row above the composer; sidebar list in kiosk mode) ----------
+  function renderSamples() {
+    const html = D.SAMPLE_ORDER.map(k => `<button class="sample" type="button" data-q="${k}">${D.QA[k].q}</button>`).join('');
+    $('samples').innerHTML = html;
+    $('suggestRow').innerHTML = html;
   }
 
   // ---------- Events ----------
@@ -292,16 +345,18 @@
     const t = e.target.closest('button');
     if (!t) return;
 
-    if (t.dataset.cat) {
-      activeCat = activeCat === t.dataset.cat ? null : t.dataset.cat;
-      renderCats();
+    if (t.dataset.chat) {
+      openChat(t.dataset.chat);
+    } else if (t.dataset.delChat) {
+      deleteChat(t.dataset.delChat);
     } else if (t.dataset.q) {
       const qa = D.QA[t.dataset.q];
       ask(qa.q, cfg.mode === 'mock' ? qa : undefined);
     } else if (t.dataset.ev) {
       const m = messages.find(x => x.id === +t.dataset.ev);
-      if (!wide.matches && m.inlineOpen) {
+      if (m.inlineOpen) {
         m.inlineOpen = false;
+        t.setAttribute('aria-expanded', 'false');
         t.closest('.bubble').querySelector('.ev-inline').classList.remove('open');
       } else {
         openEvidence(m);
@@ -336,6 +391,7 @@
       t.parentElement.querySelectorAll('[data-fb]').forEach(b => b.setAttribute('aria-pressed', String(m.fb === b.dataset.fb)));
       const value = m.fb === 'up' ? 1 : m.fb === 'down' ? -1 : 0;
       if (m.fb) toast('ขอบคุณสำหรับความเห็น');
+      if (chatId) saveChat();
       // Saved in chat_logs so wrong answers can be reviewed; the UI keeps working even if saving fails.
       api.feedback(m.data && m.data.logId, value);
     }
@@ -373,7 +429,7 @@
   document.addEventListener('focusout', hideTip);
   chat.addEventListener('scroll', hideTip, { passive: true });
 
-  $('newChat').addEventListener('click', () => { if (!busy) seed(); });
+  $('newChat').addEventListener('click', () => { if (!busy) { api.newSession(); seed(); } });
 
   function updateSend() {
     const len = input.value.length;
@@ -428,8 +484,6 @@
       input.value = '';
       autosize();
       updateSend();
-      activeCat = null;
-      renderCats();
       api.newSession();
       seed();
       chat.scrollTop = 0;
@@ -476,9 +530,8 @@
     });
   }
 
-  wide.addEventListener('change', render);
   if (KIOSK) startKiosk();
-  renderCats();
+  renderSamples();
   seed();
   updateSend();
 })();

@@ -116,6 +116,13 @@
     newSession() {
       SESSION_ID = newId();
     },
+    // Reopening a saved chat continues its original session.
+    getSession() {
+      return SESSION_ID;
+    },
+    setSession(id) {
+      if (typeof id === 'string' && id) SESSION_ID = id;
+    },
     // value: 1 = ตอบตรง, -1 = ไม่ตรง, 0 = ยกเลิก. Returns true when saved.
     async feedback(logId, value) {
       if (cfg.mode !== 'live' || !logId) return false;
