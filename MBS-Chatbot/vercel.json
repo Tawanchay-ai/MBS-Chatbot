@@ -1,12 +1,20 @@
 {
   "cleanUrls": true,
   "functions": {
-    "api/chat.js": { "maxDuration": 60 }
+    "api/chat.js": { "maxDuration": 60 },
+    "api/admin.js": { "maxDuration": 60 }
   },
   "rewrites": [
     { "source": "/kiosk", "destination": "/" }
   ],
   "headers": [
+    {
+      "source": "/admin(.*)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Cache-Control", "value": "no-store" }
+      ]
+    },
     {
       "source": "/(.*)",
       "headers": [

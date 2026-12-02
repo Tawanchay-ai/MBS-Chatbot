@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>หลังบ้าน MBS ChatBot</title>
+  <link rel="icon" href="/assets/mbs-logo.png" type="image/png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anuphan:wght@500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/css/admin.css">
+  <script type="module" src="/js/admin.js"></script>
+</head>
+<body>
+  <!-- เข้าสู่ระบบ -->
+  <main class="login" id="loginView" hidden>
+    <form class="login-card" id="loginForm">
+      <img src="/assets/mbs-logo.png" width="56" height="56" alt="">
+      <h1>หลังบ้าน MBS ChatBot</h1>
+      <p class="muted">แก้ข้อมูลที่แชตบอตใช้ตอบ เฉพาะผู้ดูแลที่ได้รับสิทธิ์</p>
+      <label>อีเมล<input type="email" id="loginEmail" autocomplete="username" required></label>
+      <label>รหัสผ่าน<input type="password" id="loginPassword" autocomplete="current-password" required></label>
+      <p class="form-error" id="loginError" role="alert" hidden></p>
+      <button class="btn primary" type="submit" id="loginBtn">เข้าสู่ระบบ</button>
+    </form>
+  </main>
+
+  <!-- หลังบ้าน -->
+  <div class="shell" id="appView" hidden>
+    <header class="top">
+      <a class="brand" href="/admin">
+        <img src="/assets/mbs-logo.png" width="36" height="36" alt="">
+        <span>หลังบ้าน <b>MBS ChatBot</b></span>
+      </a>
+      <div class="top-right">
+        <a class="btn ghost" href="/" target="_blank" rel="noopener">เปิดแชตบอต ↗</a>
+        <span class="who" id="who"></span>
+        <button class="btn ghost" id="logoutBtn" type="button">ออกจากระบบ</button>
+      </div>
+    </header>
+
+    <nav class="nav" id="nav" aria-label="เลือกข้อมูลที่จะแก้"></nav>
+
+    <main class="content" id="content" tabindex="-1"></main>
+  </div>
+
+  <!-- ฟอร์มแก้แถวในตาราง -->
+  <dialog class="dialog" id="rowDialog">
+    <form method="dialog" id="rowForm">
+      <header class="dialog-head">
+        <h2 id="rowDialogTitle">แก้ไข</h2>
+        <button class="icon-btn" type="button" data-close aria-label="ปิด">✕</button>
+      </header>
+      <div class="dialog-body" id="rowFields"></div>
+      <p class="form-error" id="rowError" role="alert" hidden></p>
+      <footer class="dialog-foot">
+        <button class="btn" type="button" data-close>ยกเลิก</button>
+        <button class="btn primary" id="rowSave" value="save" type="submit">บันทึก</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- ประวัติการแก้ไขคู่มือ -->
+  <dialog class="dialog wide" id="historyDialog">
+    <div class="dialog-head">
+      <h2>ประวัติการแก้ไข</h2>
+      <button class="icon-btn" type="button" data-close aria-label="ปิด">✕</button>
+    </div>
+    <div class="history-grid">
+      <ul class="rev-list" id="revList"></ul>
+      <div class="rev-view">
+        <p class="muted" id="revHint">เลือกฉบับทางซ้ายเพื่อดูเนื้อหา</p>
+        <pre class="rev-text" id="revText" hidden></pre>
+        <div class="dialog-foot" id="revActions" hidden>
+          <button class="btn primary" id="revUse" type="button">นำฉบับนี้มาแก้ต่อ</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ยืนยัน -->
+  <dialog class="dialog small" id="confirmDialog">
+    <form method="dialog">
+      <div class="dialog-body"><p id="confirmText"></p></div>
+      <footer class="dialog-foot">
+        <button class="btn" value="no">ยกเลิก</button>
+        <button class="btn danger" value="yes" id="confirmYes">ยืนยัน</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

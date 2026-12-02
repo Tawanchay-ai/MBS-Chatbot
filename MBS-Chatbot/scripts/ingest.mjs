@@ -1,97 +1,94 @@
-// นำไฟล์คู่มือ (.md) เข้าตาราง handbook_chunks ใน Supabase
+// สคริปต์คู่มือการเรียน (ใช้น้อยมาก งานปกติให้แก้ที่หน้าหลังบ้าน /admin)
 //
-// ใช้:  npm run ingest -- ../knowledge-test          (แทนที่ข้อมูลทั้งหมดด้วยไฟล์ในโฟลเดอร์นี้)
-//       npm run ingest -- ../knowledge --dry-run      (ดูการแบ่งก้อนโดยไม่ส่งข้อมูล)
+// ต้นฉบับของคู่มืออยู่ในตาราง handbook_docs (แก้ผ่าน /admin) ไม่ใช่ไฟล์ .md อีกต่อไป
 //
-// การแบ่งก้อน: 1 ก้อน = 1 หัวข้อย่อย "## ..." ของแต่ละไฟล์ (หัวข้อย่อยมีชื่อเรื่องอยู่แล้ว)
-// ข้ามไฟล์ README.md และไฟล์ที่ขึ้นต้นด้วย "00-" (รายการตรวจสำหรับคนแก้ข้อมูล)
+//   npm run ingest -- --from-db               สร้างดัชนีค้นหาใหม่ทั้งหมดจาก handbook_docs
+//                                             ใช้เมื่อเปลี่ยนผู้ให้บริการ embedding (EMBED_PROVIDER)
+//   npm run ingest -- ../knowledge            นำไฟล์ .md เข้า "โปรเจกต์ Supabase ใหม่ที่ยังว่าง" เท่านั้น
+//                                             ถ้า handbook_docs มีข้อมูลแล้ว สคริปต์จะหยุด ไม่ทับของที่แก้ในหลังบ้าน
+//   npm run ingest -- ../knowledge --dry-run  ดูการแบ่งหัวข้อโดยไม่ส่งข้อมูล
+//
 // ต้องมี SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY และ key ของผู้ให้บริการ embedding ใน .env.local
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { embed, providerInfo } from '../api/_lib/llm.js';
 import { adminRequest } from '../api/_lib/supabase.js';
+import { chunkDoc, docTitle, PLACEHOLDER } from '../js/handbook-chunks.js';
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
-// --sql-out <file>: เขียนคำสั่ง SQL ลงไฟล์แทนการส่งเข้า Supabase (ไม่ต้องใช้ service_role key)
-const sqlOutIndex = args.indexOf('--sql-out');
-const sqlOut = sqlOutIndex !== -1 ? args[sqlOutIndex + 1] : null;
-const folder = args.find((a, i) => !a.startsWith('--') && (sqlOutIndex === -1 || i !== sqlOutIndex + 1));
-if (!folder) {
-  console.error('ระบุโฟลเดอร์ไฟล์คู่มือ เช่น  npm run ingest -- ../knowledge-test');
+const fromDb = args.includes('--from-db');
+const folder = args.find(a => !a.startsWith('--'));
+if (!fromDb && !folder) {
+  console.error('ระบุ --from-db หรือโฟลเดอร์ไฟล์คู่มือ เช่น  npm run ingest -- ../knowledge');
   process.exit(1);
 }
 
-function chunkFile(name, text) {
-  const source = name.replace(/\.md$/i, '');
-  const normalized = text.replace(/\r\n/g, '\n');
-  const topic = (normalized.match(/^#\s+(.+)$/m)?.[1] || source).trim();
-  const parts = normalized.split(/\n##\s+/);
-  const chunks = [];
-
-  // ส่วนต้นไฟล์: ชื่อเรื่อง แหล่งที่มา วันที่ปรับปรุง
-  const intro = parts[0].replace(/^#\s+.*$/m, '').replace(/^>.*$/gm, '').trim();
-  if (intro) chunks.push({ source, topic, heading: topic, content: `${topic}\n\n${intro}` });
-
-  for (const part of parts.slice(1)) {
-    const [first, ...rest] = part.split('\n');
-    const heading = first.trim();
-    const body = rest.join('\n').trim();
-    if (!body) continue;
-    chunks.push({ source, topic, heading, content: `${heading}\n\n${body}` });
+// ---------- 1. อ่านต้นฉบับ ----------
+let docs;  // [{ slug, title, content, searchable }]
+if (fromDb) {
+  docs = JSON.parse(await adminRequest('handbook_docs?select=id,slug,title,content,searchable&order=slug.asc'));
+  console.log(`อ่าน ${docs.length} เรื่องจาก handbook_docs`);
+} else {
+  const dir = path.resolve(folder);
+  const files = (await readdir(dir)).filter(f => f.toLowerCase().endsWith('.md') && f.toLowerCase() !== 'readme.md').sort();
+  docs = [];
+  for (const f of files) {
+    const content = (await readFile(path.join(dir, f), 'utf8')).replace(/\r\n/g, '\n').trim();
+    const slug = f.replace(/\.md$/i, '');
+    const searchable = !f.startsWith('00-');  // 00- = โน้ตสำหรับคนแก้ข้อมูล
+    if (searchable && content.includes(PLACEHOLDER)) {
+      console.error(`หยุด: ${f} ยังมีช่อง ${PLACEHOLDER} ...] ที่ไม่ได้กรอก`);
+      process.exit(1);
+    }
+    docs.push({ slug, title: docTitle(content, slug), content, searchable });
   }
-  return chunks;
-}
-
-const dir = path.resolve(folder);
-const files = (await readdir(dir))
-  .filter(f => f.toLowerCase().endsWith('.md') && f.toLowerCase() !== 'readme.md' && !f.startsWith('00-'))
-  .sort();
-
-if (!files.length) {
-  console.error(`ไม่พบไฟล์ .md ใน ${dir}`);
-  process.exit(1);
-}
-
-const chunks = [];
-for (const f of files) {
-  const text = await readFile(path.join(dir, f), 'utf8');
-  if (text.includes('[กรอก:')) {
-    console.error(`หยุด: ${f} ยังมีช่อง [กรอก: ...] ที่ไม่ได้กรอก`);
+  if (!docs.length) {
+    console.error(`ไม่พบไฟล์ .md ใน ${dir}`);
     process.exit(1);
   }
-  const list = chunkFile(f, text);
-  chunks.push(...list);
-  console.log(`${f}: ${list.length} ก้อน`);
 }
-console.log(`รวม ${chunks.length} ก้อน จาก ${files.length} ไฟล์`);
+
+const chunks = docs.filter(d => d.searchable).flatMap(d => chunkDoc(d.slug, d.content));
+for (const d of docs) {
+  console.log(`${d.slug}: ${d.searchable ? `${chunkDoc(d.slug, d.content).length} หัวข้อ` : 'ไม่ใช้ตอบ'}`);
+}
+console.log(`รวม ${chunks.length} หัวข้อ จาก ${docs.length} เรื่อง`);
 
 if (dryRun) {
-  console.log('\nตัวอย่างก้อนแรก:\n' + chunks[0].content.slice(0, 400));
+  if (chunks.length) console.log('\nตัวอย่างหัวข้อแรก:\n' + chunks[0].content.slice(0, 400));
   process.exit(0);
 }
 
+if (!fromDb) {
+  const existing = JSON.parse(await adminRequest('handbook_docs?select=id&limit=1'));
+  if (existing.length) {
+    console.error('หยุด: handbook_docs มีข้อมูลแล้ว ต้นฉบับอยู่ในหลังบ้าน (/admin) การนำเข้าจากไฟล์จะทับสิ่งที่แก้ไว้');
+    console.error('ถ้าต้องการสร้างดัชนีค้นหาใหม่ ใช้  npm run ingest -- --from-db');
+    process.exit(1);
+  }
+}
+
+// ---------- 2. embedding ----------
 const info = providerInfo();
 console.log(`กำลังสร้าง embedding ด้วย ${info.embed} ...`);
 
 // เก็บ embedding ไว้ใน .embed-cache.json เพื่อไม่ต้องเรียก API ซ้ำกับข้อความเดิม (ประหยัดโควตา)
-const { createHash } = await import('node:crypto');
-const { writeFile: saveFile } = await import('node:fs/promises');
 const CACHE = path.resolve('.embed-cache.json');
 let cache = {};
 try { cache = JSON.parse(await readFile(CACHE, 'utf8')); } catch { cache = {}; }
 const keyOf = c => createHash('sha256').update(`${info.embed}\n${c.content}`).digest('hex');
 const missing = chunks.filter(c => !cache[keyOf(c)]);
-console.log(`ใช้ embedding เดิม ${chunks.length - missing.length} ก้อน, สร้างใหม่ ${missing.length} ก้อน`);
+console.log(`ใช้ embedding เดิม ${chunks.length - missing.length} หัวข้อ, สร้างใหม่ ${missing.length} หัวข้อ`);
 
-// ส่งทีละ 20 ก้อน ถ้าโดนจำกัดโควตา (429) จะรอแล้วลองใหม่
 for (let i = 0; i < missing.length; i += 20) {
   const batch = missing.slice(i, i + 20);
   for (let attempt = 1; ; attempt++) {
     try {
       const vecs = await embed(batch.map(c => c.content), 'document');
       batch.forEach((c, j) => { cache[keyOf(c)] = vecs[j]; });
-      await saveFile(CACHE, JSON.stringify(cache));
+      await writeFile(CACHE, JSON.stringify(cache));
       break;
     } catch (err) {
       if (err.status !== 429 || attempt >= 6) throw err;
@@ -100,47 +97,26 @@ for (let i = 0; i < missing.length; i += 20) {
     }
   }
 }
-const vectors = chunks.map(c => cache[keyOf(c)]);
 
-if (sqlOut) {
-  const q = s => `'${String(s ?? '').replace(/'/g, "''")}'`;
-  const values = chunks.map((c, i) =>
-    `(${q(c.source)}, ${q(c.topic)}, ${q(c.heading)}, ${q(c.content)}, '[${vectors[i].join(',')}]'::extensions.vector)`);
-  const sql = `-- generated by scripts/ingest.mjs (embedding: ${info.embed})\n`
-    + 'delete from handbook_chunks;\n'
-    + `insert into handbook_chunks (source, topic, heading, content, embedding) values\n${values.join(',\n')};\n`;
-  const { writeFile } = await import('node:fs/promises');
-  await writeFile(sqlOut, sql, 'utf8');
-  console.log(`เขียน SQL ${chunks.length} ก้อนลง ${sqlOut} แล้ว (${(sql.length / 1024).toFixed(0)} KB)`);
-  process.exit(0);
-}
-
-// ทางเลือกเมื่อไม่มี service_role key: ใช้ฟังก์ชันนำเข้าชั่วคราว ingest_handbook ที่ต้องใช้ INGEST_TOKEN
-if (!process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.INGEST_TOKEN) {
-  const key = process.env.SUPABASE_ANON_KEY;
-  const res = await fetch(`${process.env.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/rpc/ingest_handbook`, {
+// ---------- 3. บันทึก ----------
+if (!fromDb) {
+  console.log('บันทึกต้นฉบับลง handbook_docs ...');
+  const saved = JSON.parse(await adminRequest('handbook_docs', {
     method: 'POST',
-    headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      token: process.env.INGEST_TOKEN,
-      rows: chunks.map((c, i) => ({ ...c, embedding: `[${vectors[i].join(',')}]` })),
-    }),
+    body: docs.map(d => ({ ...d, updated_by: 'นำเข้าจากไฟล์ .md' })),
+    prefer: 'return=representation',
+  }));
+  await adminRequest('handbook_revisions', {
+    method: 'POST',
+    body: saved.map(d => ({ doc_id: d.id, slug: d.slug, title: d.title, content: d.content, saved_by: 'นำเข้าจากไฟล์ .md' })),
+    prefer: 'return=minimal',
   });
-  const text = await res.text();
-  if (!res.ok) {
-    console.error(`นำเข้าไม่สำเร็จ: ${res.status} ${text.slice(0, 300)}`);
-    process.exit(1);
-  }
-  console.log(`เสร็จแล้ว: บันทึก ${text} ก้อน (embedding: ${info.embed}) ผ่าน ingest_handbook`);
-  process.exit(0);
 }
 
-console.log('ลบข้อมูลเดิมในตาราง handbook_chunks ...');
+console.log('แทนที่ดัชนีค้นหาในตาราง handbook_chunks ...');
 await adminRequest('handbook_chunks?id=gte.0', { method: 'DELETE' });
-
-console.log('บันทึกข้อมูลใหม่ ...');
-const rows = chunks.map((c, i) => ({ ...c, embedding: vectors[i] }));
+const rows = chunks.map(c => ({ ...c, embedding: cache[keyOf(c)] }));
 for (let i = 0; i < rows.length; i += 100) {
   await adminRequest('handbook_chunks', { method: 'POST', body: rows.slice(i, i + 100), prefer: 'return=minimal' });
 }
-console.log(`เสร็จแล้ว: บันทึก ${rows.length} ก้อน (embedding: ${info.embed})`);
+console.log(`เสร็จแล้ว: ${rows.length} หัวข้อ (embedding: ${info.embed})`);

@@ -1,13 +1,14 @@
-// เซิร์ฟเวอร์สำหรับทดสอบบนเครื่อง: เสิร์ฟหน้าเว็บ และส่ง POST /api/chat ไปที่ api/chat.js
-// ใช้:  npm run dev   แล้วเปิด http://localhost:3000
+// เซิร์ฟเวอร์สำหรับทดสอบบนเครื่อง: เสิร์ฟหน้าเว็บ และส่ง POST /api/* ไปที่ไฟล์ในโฟลเดอร์ api/
+// ใช้:  npm run dev   แล้วเปิด http://localhost:3000 (หลังบ้าน: http://localhost:3000/admin)
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import chatHandler from '../api/chat.js';
 import feedbackHandler from '../api/feedback.js';
+import adminHandler from '../api/admin.js';
 
-const API = { '/api/chat': chatHandler, '/api/feedback': feedbackHandler };
+const API = { '/api/chat': chatHandler, '/api/feedback': feedbackHandler, '/api/admin': adminHandler };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 3000);
@@ -20,7 +21,7 @@ async function readBody(req) {
   let data = '';
   for await (const chunk of req) {
     data += chunk;
-    if (data.length > 20_000) break;
+    if (data.length > 400_000) break;  // handbook documents saved from /admin can be large
   }
   try { return JSON.parse(data || '{}'); } catch { return {}; }
 }
@@ -36,6 +37,7 @@ export function createServer() {
     // Static files (never serve server code or secrets)
     let rel = decodeURIComponent(url.pathname);
     if (rel.endsWith('/') || rel === '/kiosk') rel = rel === '/kiosk' ? '/index.html' : `${rel}index.html`;
+    if (rel === '/admin') rel = '/admin.html';  // Vercel does this with cleanUrls
     const file = path.join(ROOT, rel);
     const blocked = !file.startsWith(ROOT) || /[\\/](api|scripts)[\\/]|[\\/]\.env/.test(file.slice(ROOT.length));
     try {

@@ -1,0 +1,626 @@
+// Admin page (/admin): edit the chatbot's database tables and handbook.
+// Talks only to /api/admin; the login token stays in this browser tab (sessionStorage).
+import { chunkDoc, docTitle, PLACEHOLDER } from './handbook-chunks.js';
+
+const $ = sel => document.querySelector(sel);
+const el = (tag, attrs = {}, ...children) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === false || v === null || v === undefined) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) node.append(c);
+  return node;
+};
+
+// What each table is used for, shown under its title.
+const TABLE_HELP = {
+  academic_calendar: 'แชตบอตใช้ตอบคำถามเรื่องวันเปิดเรียน ลงทะเบียน สอบกลางภาค สอบปลายภาค',
+  programs: 'แชตบอตใช้ตอบคำถามเรื่องรายชื่อสาขา รหัสสาขา ชื่อปริญญา และหน่วยกิต',
+  admissions: 'แชตบอตใช้ตอบคำถามเรื่องรอบรับสมัครและวันเปิด–ปิดรับ',
+  internships: 'แชตบอตใช้ตอบคำถามเรื่องฝึกงานและสหกิจศึกษา',
+  advisors: 'แชตบอตใช้ตอบคำถามว่าอาจารย์ที่ปรึกษาของแต่ละสาขาและชั้นปีคือใคร',
+  contacts: 'แชตบอตใช้ตอบคำถามว่าติดต่อหน่วยงานไหน เบอร์อะไร เปิดกี่โมง',
+};
+
+// ---------------- session ----------------
+const store = {
+  get() { try { return JSON.parse(sessionStorage.getItem('mbs-admin') || 'null'); } catch { return null; } },
+  set(v) { try { v ? sessionStorage.setItem('mbs-admin', JSON.stringify(v)) : sessionStorage.removeItem('mbs-admin'); } catch { /* private mode */ } },
+};
+let auth = store.get();
+
+class ApiError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function call(action, args = {}, retried = false) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (auth?.access_token) headers.Authorization = `Bearer ${auth.access_token}`;
+  let res;
+  try {
+    res = await fetch('/api/admin', { method: 'POST', headers, body: JSON.stringify({ action, ...args }) });
+  } catch {
+    throw new ApiError(0, 'network', 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (res.ok) return data;
+  if (res.status === 401 && data.error === 'expired' && !retried && auth?.refresh_token && action !== 'refresh') {
+    try {
+      auth = await call('refresh', { refresh_token: auth.refresh_token }, true);
+      store.set(auth);
+      return call(action, args, true);
+    } catch { /* fall through to sign-in */ }
+  }
+  if (res.status === 401 && action !== 'login') {
+    signOut('หมดเวลาเข้าสู่ระบบ กรุณาเข้าสู่ระบบใหม่');
+  }
+  throw new ApiError(res.status, data.error || 'server', data.message || 'เกิดข้อผิดพลาด ลองใหม่อีกครั้ง');
+}
+
+// ---------------- small UI helpers ----------------
+let toastTimer;
+function toast(message, kind = '') {
+  const t = $('#toast');
+  t.textContent = message;
+  t.className = `toast ${kind}`;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, kind === 'error' ? 7000 : 3500);
+}
+
+function confirmBox(text, yesLabel = 'ยืนยัน') {
+  const dlg = $('#confirmDialog');
+  $('#confirmText').textContent = text;
+  $('#confirmYes').textContent = yesLabel;
+  dlg.returnValue = '';
+  dlg.showModal();
+  return new Promise(resolve => dlg.addEventListener('close', () => resolve(dlg.returnValue === 'yes'), { once: true }));
+}
+
+const TH_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+function thaiDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+  return m ? `${Number(m[3])} ${TH_MONTHS[Number(m[2]) - 1]} ${Number(m[1]) + 543}` : '';
+}
+function thaiDateTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const time = d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+  return `${d.getDate()} ${TH_MONTHS[d.getMonth()]} ${d.getFullYear() + 543} ${time} น.`;
+}
+
+function download(name, blob) {
+  const a = el('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+// ---------------- sign in / out ----------------
+function showLogin(message) {
+  $('#appView').hidden = true;
+  $('#loginView').hidden = false;
+  const err = $('#loginError');
+  err.hidden = !message;
+  err.textContent = message || '';
+  $('#loginEmail').focus();
+}
+
+function signOut(message) {
+  auth = null;
+  store.set(null);
+  dirty = false;
+  showLogin(message);
+}
+
+$('#loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = $('#loginBtn');
+  btn.disabled = true;
+  btn.textContent = 'กำลังเข้าสู่ระบบ…';
+  try {
+    auth = await call('login', { email: $('#loginEmail').value, password: $('#loginPassword').value });
+    store.set(auth);
+    $('#loginPassword').value = '';
+    await start();
+  } catch (err) {
+    showLogin(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'เข้าสู่ระบบ';
+  }
+});
+
+$('#logoutBtn').addEventListener('click', async () => {
+  if (dirty && !(await confirmBox('มีข้อความที่ยังไม่ได้บันทึก ออกจากระบบเลยไหม', 'ออกโดยไม่บันทึก'))) return;
+  signOut();
+});
+
+// ---------------- app shell ----------------
+let schema = null;
+let dirty = false;  // handbook editor has unsaved text
+
+window.addEventListener('beforeunload', e => {
+  if (dirty) { e.preventDefault(); e.returnValue = ''; }
+});
+
+async function start() {
+  $('#loginView').hidden = true;
+  $('#appView').hidden = false;
+  $('#who').textContent = auth.email || '';
+  if (!schema) schema = await call('schema');
+  renderNav();
+  route();
+}
+
+function renderNav() {
+  const nav = $('#nav');
+  nav.replaceChildren(
+    el('h2', { text: 'คู่มือการเรียน' }),
+    el('a', { href: '#/handbook', 'data-key': 'handbook' }, el('span', { text: 'แก้คู่มือ' })),
+    el('h2', { text: 'ตารางข้อมูล' }),
+    ...Object.entries(schema.tables).map(([name, t]) =>
+      el('a', { href: `#/table/${name}`, 'data-key': name }, el('span', { text: t.label }), el('span', { class: 'count', 'data-count': name }))),
+  );
+}
+
+function setNavCount(name, n) {
+  const c = document.querySelector(`[data-count="${name}"]`);
+  if (c) c.textContent = String(n);
+}
+
+let lastHash = location.hash;
+window.addEventListener('hashchange', async () => {
+  if (dirty && !(await confirmBox('มีข้อความที่ยังไม่ได้บันทึก ออกจากหน้านี้เลยไหม', 'ออกโดยไม่บันทึก'))) {
+    history.replaceState(null, '', lastHash || '#/handbook');
+    return;
+  }
+  dirty = false;
+  route();
+});
+
+// Each navigation gets a number; a slow request from an earlier page must not draw over a newer one.
+let renderId = 0;
+
+function route() {
+  renderId++;
+  lastHash = location.hash;
+  const [, kind, arg] = (location.hash || '').split('/');
+  const key = kind === 'table' && schema.tables[arg] ? arg : 'handbook';
+  for (const a of document.querySelectorAll('#nav a')) {
+    if (a.dataset.key === key) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
+  if (key === 'handbook') renderHandbook(arg ? decodeURIComponent(arg) : null);
+  else renderTable(key);
+}
+
+// ---------------- tables ----------------
+async function renderTable(name) {
+  const mine = ++renderId;
+  const spec = schema.tables[name];
+  const content = $('#content');
+  content.replaceChildren(el('p', { class: 'loading', text: 'กำลังโหลด…' }));
+  let rows;
+  try {
+    ({ rows } = await call('rows', { table: name }));
+  } catch (err) {
+    if (mine === renderId) content.replaceChildren(el('p', { class: 'form-error', text: err.message }));
+    return;
+  }
+  if (mine !== renderId) return;
+  setNavCount(name, rows.length);
+  const listCols = spec.columns.filter(c => c.list);
+  const search = el('input', { type: 'search', placeholder: 'ค้นหาในตาราง', 'aria-label': 'ค้นหาในตาราง' });
+  const tbody = el('tbody');
+
+  const cell = (col, v) => {
+    if (v === null || v === undefined || v === '') return el('td', { class: 'empty-cell', text: '–' });
+    if (col.type === 'date') return el('td', { class: 'num', text: thaiDate(v) });
+    if (col.type === 'int' || col.type === 'number') return el('td', { class: 'num', text: String(v) });
+    return el('td', { text: String(v) });
+  };
+
+  function draw() {
+    const q = search.value.trim().toLowerCase();
+    const shown = q ? rows.filter(r => Object.values(r).some(v => String(v ?? '').toLowerCase().includes(q))) : rows;
+    tbody.replaceChildren(...shown.map(r => el('tr', { onclick: () => editRow(name, r, renderTable.bind(null, name)) },
+      ...listCols.map(c => cell(c, r[c.name])),
+      el('td', { class: 'actions' },
+        el('button', { class: 'btn small', type: 'button', text: 'แก้ไข', onclick: e => { e.stopPropagation(); editRow(name, r, () => renderTable(name)); } }),
+        ' ',
+        el('button', { class: 'btn small danger', type: 'button', text: 'ลบ', onclick: e => { e.stopPropagation(); removeRow(name, r); } })),
+    )));
+    if (!shown.length) {
+      tbody.replaceChildren(el('tr', {}, el('td', { colspan: listCols.length + 1, class: 'empty', text: rows.length ? 'ไม่พบแถวที่ตรงกับคำค้น' : 'ยังไม่มีข้อมูล กด "เพิ่มแถว" เพื่อเริ่ม' })));
+    }
+  }
+  search.addEventListener('input', draw);
+  draw();
+
+  content.replaceChildren(
+    el('div', { class: 'page-head' },
+      el('div', {}, el('h1', { text: spec.label }), el('p', { text: `${TABLE_HELP[name] || ''} · ${rows.length} แถว · แก้แล้วแชตบอตใช้ข้อมูลใหม่ทันที` })),
+      el('div', { class: 'toolbar' }, search,
+        el('button', { class: 'btn primary', type: 'button', text: '+ เพิ่มแถว', onclick: () => editRow(name, null, () => renderTable(name)) }))),
+    el('div', { class: 'card table-wrap' },
+      el('table', { class: 'data' },
+        el('thead', {}, el('tr', {}, ...listCols.map(c => el('th', { text: c.label })), el('th', {}))),
+        tbody)),
+  );
+}
+
+function editRow(name, row, done) {
+  const spec = schema.tables[name];
+  const dlg = $('#rowDialog');
+  $('#rowDialogTitle').textContent = row ? `แก้ไข · ${spec.label}` : `เพิ่มแถว · ${spec.label}`;
+  $('#rowError').hidden = true;
+  const inputs = {};
+  $('#rowFields').replaceChildren(...spec.columns.map(col => {
+    const value = row?.[col.name] ?? '';
+    let input;
+    if (col.type === 'longtext') {
+      input = el('textarea', { rows: 4 });
+      input.value = value;
+    } else {
+      const type = { int: 'number', number: 'number', date: 'date', url: 'url', email: 'email' }[col.type] || 'text';
+      input = el('input', { type, step: col.type === 'number' ? 'any' : col.type === 'int' ? '1' : null });
+      input.value = value;
+    }
+    if (col.required) input.required = true;
+    inputs[col.name] = input;
+    return el('label', {},
+      el('span', {}, col.label, col.required ? el('span', { class: 'req', text: ' *' }) : null),
+      input,
+      col.hint ? el('span', { class: 'hint', text: col.hint }) : null);
+  }));
+
+  const form = $('#rowForm');
+  const onSubmit = async e => {
+    e.preventDefault();
+    if (!form.reportValidity()) return;
+    const values = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
+    const btn = $('#rowSave');
+    btn.disabled = true;
+    try {
+      if (row) await call('update', { table: name, id: row.id, row: values });
+      else await call('insert', { table: name, row: values });
+      dlg.close();
+      toast('บันทึกแล้ว แชตบอตใช้ข้อมูลใหม่ทันที');
+      done();
+    } catch (err) {
+      $('#rowError').textContent = err.message;
+      $('#rowError').hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  form.addEventListener('submit', onSubmit);
+  dlg.addEventListener('close', () => form.removeEventListener('submit', onSubmit), { once: true });
+  dlg.showModal();
+  (Object.values(inputs)[0])?.focus();
+}
+
+async function removeRow(name, row) {
+  const spec = schema.tables[name];
+  const label = spec.columns.filter(c => c.list).slice(0, 3).map(c => row[c.name]).filter(Boolean).join(' · ');
+  if (!(await confirmBox(`ลบแถว "${label}" ออกจาก${spec.label}? ลบแล้วกู้คืนไม่ได้`, 'ลบ'))) return;
+  try {
+    await call('remove', { table: name, id: row.id });
+    toast('ลบแล้ว');
+    renderTable(name);
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+// ---------------- handbook ----------------
+let docs = [];
+let current = null;  // { id, slug, content, searchable, updated_at } of the open document, or a new one
+
+async function renderHandbook(openId) {
+  const mine = ++renderId;
+  const content = $('#content');
+  content.replaceChildren(el('p', { class: 'loading', text: 'กำลังโหลด…' }));
+  try {
+    ({ docs } = await call('docs'));
+  } catch (err) {
+    if (mine === renderId) content.replaceChildren(el('p', { class: 'form-error', text: err.message }));
+    return;
+  }
+  if (mine !== renderId) return;
+
+  const listBox = el('ul');
+  const search = el('input', { type: 'search', placeholder: 'ค้นหาเรื่อง', 'aria-label': 'ค้นหาเรื่อง' });
+  const editorBox = el('section', { class: 'card editor', 'aria-label': 'แก้ไขเรื่อง' });
+
+  function drawList() {
+    const q = search.value.trim().toLowerCase();
+    const shown = docs.filter(d => !q || `${d.slug} ${d.title}`.toLowerCase().includes(q));
+    listBox.replaceChildren(...shown.map(d => el('li', {},
+      el('button', {
+        type: 'button',
+        'aria-current': current?.id === d.id ? 'true' : null,
+        onclick: () => { location.hash = `#/handbook/${d.id}`; },
+      },
+      el('span', { class: 'doc-title', text: d.title || d.slug }),
+      el('span', { class: 'doc-meta' },
+        d.searchable ? el('span', { class: 'badge ok', text: `ใช้ตอบ · ${d.chunks} หัวข้อ` }) : el('span', { class: 'badge off', text: 'ไม่ใช้ตอบ' }),
+        ` แก้ล่าสุด ${thaiDateTime(d.updated_at)}`)))));
+    if (!shown.length) listBox.replaceChildren(el('li', { class: 'empty', text: 'ไม่พบเรื่อง' }));
+  }
+  search.addEventListener('input', drawList);
+
+  content.replaceChildren(
+    el('div', { class: 'page-head' },
+      el('div', {},
+        el('h1', { text: 'คู่มือการเรียน' }),
+        el('p', { text: `ข้อมูลหลักที่แชตบอตใช้ตอบ ${docs.length} เรื่อง กดบันทึกแล้วระบบสร้างดัชนีค้นหาให้อัตโนมัติ แชตบอตใช้ข้อมูลใหม่ทันที` })),
+      el('div', { class: 'toolbar' },
+        el('button', { class: 'btn', type: 'button', text: 'ดาวน์โหลดทั้งหมด (.zip)', onclick: exportAll }),
+        el('button', { class: 'btn primary', type: 'button', text: '+ เรื่องใหม่', onclick: () => { location.hash = '#/handbook/new'; } }))),
+    el('div', { class: 'hb' },
+      el('aside', { class: 'card doc-list', 'aria-label': 'รายชื่อเรื่อง' }, search, listBox),
+      editorBox),
+  );
+
+  if (openId === 'new') {
+    current = { id: null, slug: '', content: '# ชื่อเรื่อง\n\nแหล่งที่มา: \nปรับปรุงล่าสุด: \n\n## หัวข้อย่อยแรก\n\nเนื้อหา\n', searchable: true, updated_at: null };
+    drawList();
+    drawEditor(editorBox, drawList);
+    return;
+  }
+  const pick = docs.find(d => String(d.id) === String(openId)) || docs.find(d => d.searchable) || docs[0];
+  if (!pick) {
+    current = null;
+    drawList();
+    editorBox.replaceChildren(el('p', { class: 'empty', text: 'ยังไม่มีเรื่องในคู่มือ กด "+ เรื่องใหม่" เพื่อเริ่ม' }));
+    return;
+  }
+  current = { id: pick.id };
+  drawList();
+  editorBox.replaceChildren(el('p', { class: 'loading', text: 'กำลังเปิดเรื่อง…' }));
+  try {
+    const { doc } = await call('doc', { id: pick.id });
+    if (mine !== renderId) return;
+    current = doc;
+    if (String(openId) !== String(doc.id)) history.replaceState(null, '', `#/handbook/${doc.id}`);
+    lastHash = location.hash;
+    drawEditor(editorBox, drawList);
+  } catch (err) {
+    if (mine === renderId) editorBox.replaceChildren(el('p', { class: 'form-error', text: err.message }));
+  }
+}
+
+function drawEditor(box, redrawList) {
+  const doc = current;
+  const isNew = !doc.id;
+  const slug = el('input', { type: 'text', required: true, 'aria-describedby': 'slugHint' });
+  slug.value = doc.slug;
+  const searchable = el('input', { type: 'checkbox' });
+  searchable.checked = doc.searchable !== false;
+  const text = el('textarea', { spellcheck: 'false', 'aria-label': 'เนื้อหา (Markdown)' });
+  text.value = doc.content;
+  const outline = el('div', { class: 'outline', 'aria-live': 'polite' });
+  const warnings = el('div', { class: 'warnings' });
+  const status = el('span', { class: 'status' });
+  const saveBtn = el('button', { class: 'btn primary', type: 'button', text: 'บันทึก' });
+
+  const original = JSON.stringify([doc.slug, doc.content, doc.searchable !== false]);
+  function update() {
+    dirty = JSON.stringify([slug.value, text.value, searchable.checked]) !== original;
+    status.textContent = dirty ? '● มีการแก้ไขที่ยังไม่ได้บันทึก' : (isNew ? 'เรื่องใหม่ ยังไม่ได้บันทึก' : `บันทึกล่าสุด ${thaiDateTime(doc.updated_at)}${doc.updated_by ? ` โดย ${doc.updated_by}` : ''}`);
+    status.className = `status${dirty ? ' dirty' : ''}`;
+
+    const chunks = chunkDoc(slug.value || 'ใหม่', text.value);
+    const warn = [];
+    if (!/^#\s+\S/m.test(text.value)) warn.push('ยังไม่มีชื่อเรื่อง ให้ขึ้นบรรทัดแรกด้วย "# ชื่อเรื่อง"');
+    if (text.value.includes(PLACEHOLDER)) warn.push(`ยังมีช่อง ${PLACEHOLDER} ...] ที่ไม่ได้กรอก บันทึกไม่ได้จนกว่าจะกรอกหรือลบออก`);
+    const emptyHeads = text.value.replace(/\r\n/g, '\n').split(/\n##\s+/).slice(1)
+      .filter(part => !part.split('\n').slice(1).join('\n').trim()).length;
+    if (emptyHeads) warn.push(`มี ${emptyHeads} หัวข้อที่ไม่มีเนื้อหา หัวข้อนี้จะไม่ถูกใช้ตอบ`);
+    if (chunks.some(c => c.content.length > 3000)) warn.push('บางหัวข้อยาวเกิน 3,000 ตัวอักษร ลองแบ่งเป็นหลายหัวข้อ (##) เพื่อให้แชตบอตค้นเจอแม่นขึ้น');
+    if (!searchable.checked) warn.push('เรื่องนี้ตั้งเป็น "ไม่ใช้ตอบ" แชตบอตจะไม่เห็นเนื้อหานี้');
+    warnings.replaceChildren(...warn.map(w => el('p', { text: `⚠️ ${w}` })));
+
+    outline.replaceChildren(
+      el('h3', { text: `แชตบอตจะเห็นเรื่องนี้เป็น ${chunks.length} หัวข้อ` }),
+      el('p', { class: 'muted', text: 'แต่ละบรรทัดที่ขึ้นต้นด้วย ## คือ 1 หัวข้อ แชตบอตค้นและหยิบมาตอบทีละหัวข้อ จึงควรตั้งชื่อหัวข้อให้บอกเรื่องชัดเจน' }),
+      el('ol', {}, ...chunks.map(c => el('li', { class: c.content.length > 3000 ? 'warn' : null },
+        c.heading, ' ', el('small', { text: `${c.content.length.toLocaleString()} ตัวอักษร` })))));
+  }
+  for (const i of [slug, text]) i.addEventListener('input', update);
+  searchable.addEventListener('change', update);
+
+  async function save() {
+    if (!slug.value.trim()) { slug.focus(); toast('ตั้งชื่อรหัสของเรื่องก่อน', 'error'); return; }
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'กำลังบันทึกและสร้างดัชนีค้นหา…';
+    try {
+      const res = await call('saveDoc', {
+        id: doc.id, slug: slug.value, content: text.value, searchable: searchable.checked, updated_at: doc.updated_at,
+      });
+      dirty = false;
+      toast(res.doc.searchable
+        ? `บันทึกแล้ว ${res.chunks} หัวข้อ (สร้างดัชนีใหม่ ${res.embedded} หัวข้อ) แชตบอตใช้ข้อมูลใหม่ทันที`
+        : 'บันทึกแล้ว (ไม่ใช้ตอบ)');
+      if (isNew) location.hash = `#/handbook/${res.doc.id}`;
+      else renderHandbook(String(res.doc.id));
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'บันทึก';
+    }
+  }
+  saveBtn.addEventListener('click', save);
+  text.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+  });
+
+  async function remove() {
+    if (!(await confirmBox(`ลบเรื่อง "${doc.title || doc.slug}"? แชตบอตจะตอบเรื่องนี้ไม่ได้อีก (ประวัติการแก้ไขยังเก็บไว้)`, 'ลบเรื่องนี้'))) return;
+    try {
+      await call('removeDoc', { id: doc.id });
+      dirty = false;
+      toast('ลบเรื่องแล้ว');
+      location.hash = '#/handbook';
+      if (location.hash === lastHash) renderHandbook(null);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  box.replaceChildren(
+    el('div', { class: 'editor-head' },
+      el('h2', { text: isNew ? 'เรื่องใหม่' : (doc.title || doc.slug) }),
+      el('div', { class: 'toolbar' },
+        isNew ? null : el('button', { class: 'btn', type: 'button', text: 'ประวัติการแก้ไข', onclick: () => openHistory(doc, text, update) }),
+        el('button', {
+          class: 'btn', type: 'button', text: 'ดาวน์โหลด .md',
+          onclick: () => download(`${slug.value || 'handbook'}.md`, new Blob([text.value], { type: 'text/markdown;charset=utf-8' })),
+        }),
+        isNew ? null : el('button', { class: 'btn danger', type: 'button', text: 'ลบเรื่อง', onclick: remove }))),
+    el('div', { class: 'editor-fields' },
+      el('label', {}, 'รหัสเรื่อง', slug,
+        el('span', { class: 'hint', id: 'slugHint', text: 'ใช้เรียงลำดับและอ้างอิง เช่น 15-หอพักนิสิต (ไม่มีช่องว่าง)' })),
+      el('label', { class: 'check' }, searchable, 'ให้แชตบอตใช้ตอบ')),
+    warnings,
+    el('div', { class: 'editor-body' },
+      el('label', {}, el('span', {}, 'เนื้อหา ', el('span', { class: 'hint', text: '# ชื่อเรื่อง · ## หัวข้อย่อย · **ตัวหนา** · - รายการ' })), text),
+      outline),
+    el('div', { class: 'editor-foot' }, status, el('span', { class: 'toolbar' }, el('span', { class: 'hint', text: 'Ctrl+S' }), saveBtn)),
+  );
+  update();
+  redrawList();
+}
+
+async function openHistory(doc, textArea, onChange) {
+  const dlg = $('#historyDialog');
+  const list = $('#revList');
+  $('#revText').hidden = true;
+  $('#revActions').hidden = true;
+  $('#revHint').hidden = false;
+  list.replaceChildren(el('li', { class: 'loading', text: 'กำลังโหลด…' }));
+  dlg.showModal();
+  let revisions;
+  try {
+    ({ revisions } = await call('revisions', { id: doc.id }));
+  } catch (err) {
+    list.replaceChildren(el('li', { class: 'form-error', text: err.message }));
+    return;
+  }
+  let chosen = null;
+  list.replaceChildren(...revisions.map((r, i) => el('li', {}, el('button', {
+    type: 'button',
+    onclick: async e => {
+      for (const b of list.querySelectorAll('button')) b.removeAttribute('aria-current');
+      e.currentTarget.setAttribute('aria-current', 'true');
+      $('#revHint').hidden = true;
+      $('#revText').hidden = false;
+      $('#revText').textContent = 'กำลังโหลด…';
+      try {
+        ({ revision: chosen } = await call('revision', { revision_id: r.id }));
+        $('#revText').textContent = chosen.content;
+        $('#revActions').hidden = false;
+      } catch (err) {
+        $('#revText').textContent = err.message;
+      }
+    },
+  }, el('span', { text: `${thaiDateTime(r.saved_at)}${i === 0 ? ' (ฉบับปัจจุบัน)' : ''}` }), el('small', { text: r.saved_by || '' })))));
+  if (!revisions.length) list.replaceChildren(el('li', { class: 'empty', text: 'ยังไม่มีประวัติ' }));
+
+  $('#revUse').onclick = () => {
+    if (!chosen) return;
+    textArea.value = chosen.content;
+    onChange();
+    dlg.close();
+    toast('นำฉบับเก่ามาไว้ในช่องแก้ไขแล้ว กด "บันทึก" เพื่อใช้ฉบับนี้');
+  };
+}
+for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
+
+async function exportAll() {
+  try {
+    const { docs: all } = await call('exportDocs');
+    const enc = new TextEncoder();
+    const zip = makeZip(all.map(d => ({ name: `${d.slug}.md`, data: enc.encode(d.content.endsWith('\n') ? d.content : `${d.content}\n`) })));
+    const day = new Date().toISOString().slice(0, 10);
+    download(`mbs-handbook-${day}.zip`, new Blob([zip], { type: 'application/zip' }));
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+// Minimal ZIP writer (files stored uncompressed, UTF-8 names) so the backup needs no library.
+function makeZip(files) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = data => {
+    let c = 0xFFFFFFFF;
+    for (const b of data) c = crcTable[(c ^ b) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  };
+  const enc = new TextEncoder();
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  const now = new Date();
+  const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  for (const f of files) {
+    const name = enc.encode(f.name);
+    const crc = crc32(f.data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, 0x0800, true);  // UTF-8 file names
+    local.setUint16(10, dosTime, true);
+    local.setUint16(12, dosDate, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, f.data.length, true);
+    local.setUint32(22, f.data.length, true);
+    local.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(local.buffer), name, f.data);
+    const cd = new DataView(new ArrayBuffer(46));
+    cd.setUint32(0, 0x02014b50, true);
+    cd.setUint16(4, 20, true);
+    cd.setUint16(6, 20, true);
+    cd.setUint16(8, 0x0800, true);
+    cd.setUint16(12, dosTime, true);
+    cd.setUint16(14, dosDate, true);
+    cd.setUint32(16, crc, true);
+    cd.setUint32(20, f.data.length, true);
+    cd.setUint32(24, f.data.length, true);
+    cd.setUint16(28, name.length, true);
+    cd.setUint32(42, offset, true);
+    central.push(new Uint8Array(cd.buffer), name);
+    offset += 30 + name.length + f.data.length;
+  }
+  const cdSize = central.reduce((n, p) => n + p.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)]);
+}
+
+// ---------------- boot ----------------
+if (auth?.access_token) {
+  start().catch(err => showLogin(err.message));
+} else {
+  showLogin();
+}
