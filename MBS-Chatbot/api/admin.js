@@ -18,7 +18,10 @@
 //   exportDocs                              → { docs }     all documents with content (backup)
 //   pdfUpload { name, size }                → { path, uploadUrl }  the browser PUTs the PDF to uploadUrl
 //   pdfDraft  { path, name, hint? }         → { draft, viewUrl }   AI reads the PDF and writes a draft document
-import { authToken, userRequest, SupabaseError, storageUploadUrl, storageViewUrl, storageDownload } from './_lib/supabase.js';
+//   pdfAttach { id, path, name }            → { doc }      link an uploaded PDF to a document as its source
+//   pdfView   { id }                        → { url }      one-hour link to a document's source PDF
+// PDFs left unlinked for over a day (unsaved drafts, replaced files, deleted documents) are removed on the next upload.
+import { authToken, userRequest, SupabaseError, storageUploadUrl, storageViewUrl, storageDownload, storageDelete } from './_lib/supabase.js';
 import { TABLES, cleanRow, cleanSlug, InputError } from './_lib/admin-tables.js';
 import { embed, providerInfo, readPdf } from './_lib/llm.js';
 import { PDF_DRAFT_SYSTEM, pdfDraftPrompt } from './_lib/prompts.js';
@@ -139,7 +142,7 @@ const ACTIONS = {
 
   async docs(token) {
     const [docs, chunks] = await Promise.all([
-      userRequest(token, 'handbook_docs?select=id,slug,title,searchable,updated_at,updated_by&order=slug.asc'),
+      userRequest(token, 'handbook_docs?select=id,slug,title,searchable,updated_at,updated_by,source_pdf_name&order=slug.asc'),
       userRequest(token, 'handbook_chunks?select=source&limit=5000'),
     ]);
     const counts = {};
@@ -233,6 +236,7 @@ const ACTIONS = {
     if (!/\.pdf$/i.test(name)) throw new InputError('เลือกไฟล์ PDF (.pdf)');
     if (!Number.isFinite(size) || size <= 0) throw new InputError('ไฟล์ว่างเปล่า');
     if (size > MAX_PDF) throw new InputError('ไฟล์ใหญ่เกิน 20 MB แบ่งไฟล์หรือบีบอัดก่อน');
+    await removeStalePdfs(token);
     // Stored under a random name; the real file name is passed again when drafting.
     const path = `${new Date().toISOString().slice(0, 10)}/${randomUUID()}.pdf`;
     return { path, uploadUrl: await storageUploadUrl(token, PDF_BUCKET, path) };
@@ -252,11 +256,41 @@ const ACTIONS = {
     return { draft, viewUrl: await storageViewUrl(token, PDF_BUCKET, path) };
   },
 
+  async pdfAttach(token, body) {
+    const path = String(body.path || '');
+    if (!PDF_PATH.test(path)) throw new InputError('ไม่พบไฟล์ที่อัปโหลด');
+    const name = String(body.name || 'document.pdf').replace(/[\r\n]/g, ' ').slice(0, 150);
+    const [doc] = await userRequest(token, `handbook_docs?id=eq.${id(body.id)}`, {
+      method: 'PATCH', body: { source_pdf: path, source_pdf_name: name }, prefer: 'return=representation',
+    });
+    if (!doc) throw new HttpError(404, 'not_found', 'ไม่พบเรื่องนี้ อาจถูกลบไปแล้ว');
+    return { doc };
+  },
+
+  async pdfView(token, body) {
+    const [doc] = await userRequest(token, `handbook_docs?id=eq.${id(body.id)}&select=source_pdf`);
+    if (!doc?.source_pdf) throw new HttpError(404, 'not_found', 'เรื่องนี้ยังไม่ได้แนบ PDF ต้นฉบับ');
+    return { url: await storageViewUrl(token, PDF_BUCKET, doc.source_pdf) };
+  },
+
   async exportDocs(token) {
     const docs = await userRequest(token, 'handbook_docs?select=slug,title,content,searchable,updated_at&order=slug.asc');
     return { docs };
   },
 };
+
+// Best effort: a failed cleanup never blocks an upload.
+async function removeStalePdfs(token) {
+  try {
+    const stale = await userRequest(token, 'rpc/stale_handbook_pdfs', { method: 'POST', body: {} });
+    if (Array.isArray(stale) && stale.length) {
+      await storageDelete(token, PDF_BUCKET, stale);
+      console.log(`[admin] removed ${stale.length} unlinked PDF(s)`);
+    }
+  } catch (err) {
+    console.error('[admin] PDF cleanup failed:', err.message);
+  }
+}
 
 const PUBLIC = new Set(['login', 'refresh']);
 

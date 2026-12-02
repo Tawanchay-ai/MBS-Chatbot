@@ -130,6 +130,13 @@ export async function storageDownload(token, bucket, path) {
   return Buffer.from(await res.arrayBuffer());
 }
 
+export async function storageDelete(token, bucket, paths) {
+  const res = await fetch(`${storageBase()}/object/${bucket}`, {
+    method: 'DELETE', headers: { ...storageHeaders(token), 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: paths }),
+  });
+  return parse(res, 'storage delete');
+}
+
 // Used by scripts/ingest.mjs only (needs the service_role key, never in the browser).
 export async function adminRequest(path, { method = 'GET', body, prefer } = {}) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;

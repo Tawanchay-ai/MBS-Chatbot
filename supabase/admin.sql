@@ -172,3 +172,30 @@ create policy "admin upload handbook sources" on storage.objects for insert to a
 drop policy if exists "admin read handbook sources" on storage.objects;
 create policy "admin read handbook sources" on storage.objects for select to authenticated
   using (bucket_id = 'handbook-sources' and public.is_admin());
+
+-- ---------- ผูก PDF ต้นฉบับกับเรื่องในคู่มือ ----------
+-- source_pdf = ชื่อไฟล์ใน bucket handbook-sources, source_pdf_name = ชื่อไฟล์เดิมที่อัปโหลด
+alter table handbook_docs add column if not exists source_pdf text;
+alter table handbook_docs add column if not exists source_pdf_name text;
+
+-- แอดมินลบไฟล์ได้ (ใช้ลบ PDF ที่อัปโหลดแล้วไม่ได้ผูกกับเรื่องไหน)
+drop policy if exists "admin delete handbook sources" on storage.objects;
+create policy "admin delete handbook sources" on storage.objects for delete to authenticated
+  using (bucket_id = 'handbook-sources' and public.is_admin());
+
+-- PDF ที่อัปโหลดเกิน 1 วันแล้วไม่ได้ผูกกับเรื่องใด (ร่างที่ไม่ได้บันทึก หรือเรื่องที่ถูกลบ/เปลี่ยนไฟล์)
+create or replace function stale_handbook_pdfs()
+returns setof text
+language sql
+stable
+security invoker
+set search_path = public, storage
+as $$
+  select o.name from storage.objects o
+  where o.bucket_id = 'handbook-sources'
+    and o.created_at < now() - interval '1 day'
+    and not exists (select 1 from public.handbook_docs d where d.source_pdf = o.name)
+  limit 100;
+$$;
+revoke all on function stale_handbook_pdfs() from public;
+grant execute on function stale_handbook_pdfs() to authenticated;

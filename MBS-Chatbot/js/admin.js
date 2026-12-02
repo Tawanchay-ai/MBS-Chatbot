@@ -354,6 +354,7 @@ async function renderHandbook(openId) {
       el('span', { class: 'doc-title', text: d.title || d.slug }),
       el('span', { class: 'doc-meta' },
         d.searchable ? el('span', { class: 'badge ok', text: `ใช้ตอบ · ${d.chunks} หัวข้อ` }) : el('span', { class: 'badge off', text: 'ไม่ใช้ตอบ' }),
+        d.source_pdf_name ? el('span', { class: 'badge', title: d.source_pdf_name, text: 'PDF' }) : null,
         ` แก้ล่าสุด ${thaiDateTime(d.updated_at)}`)))));
     if (!shown.length) listBox.replaceChildren(el('li', { class: 'empty', text: 'ไม่พบเรื่อง' }));
   }
@@ -457,6 +458,13 @@ function drawEditor(box, redrawList) {
         id: doc.id, slug: slug.value, content: text.value, searchable: searchable.checked, updated_at: doc.updated_at,
       });
       dirty = false;
+      if (isNew && doc.fromPdf) {
+        try {
+          await call('pdfAttach', { id: res.doc.id, path: doc.fromPdf.path, name: doc.fromPdf.name });
+        } catch (err) {
+          toast(`บันทึกเรื่องแล้ว แต่ผูก PDF ต้นฉบับไม่สำเร็จ (${err.message}) ใช้ปุ่ม "แนบ PDF" ได้`, 'error');
+        }
+      }
       toast(res.doc.searchable
         ? `บันทึกแล้ว ${res.chunks} หัวข้อ (สร้างดัชนีใหม่ ${res.embedded} หัวข้อ) แชตบอตใช้ข้อมูลใหม่ทันที`
         : 'บันทึกแล้ว (ไม่ใช้ตอบ)');
@@ -492,6 +500,15 @@ function drawEditor(box, redrawList) {
       el('h2', { text: isNew ? 'เรื่องใหม่' : (doc.title || doc.slug) }),
       el('div', { class: 'toolbar' },
         isNew ? null : el('button', { class: 'btn', type: 'button', text: 'ประวัติการแก้ไข', onclick: () => openHistory(doc, text, update) }),
+        !isNew && doc.source_pdf ? el('button', { class: 'btn', type: 'button', text: 'PDF ต้นฉบับ ↗', title: doc.source_pdf_name || '', onclick: () => viewPdf(doc.id) }) : null,
+        isNew ? null : el('button', {
+          class: 'btn', type: 'button', text: doc.source_pdf ? 'เปลี่ยน PDF' : 'แนบ PDF',
+          onclick: async () => {
+            if (dirty && !(await confirmBox('มีข้อความที่ยังไม่ได้บันทึก แนบ PDF แล้วหน้านี้จะโหลดใหม่ ทำต่อไหม', 'ทำต่อ'))) return;
+            dirty = false;
+            attachPdf(doc, () => renderHandbook(String(doc.id)));
+          },
+        }),
         el('button', {
           class: 'btn', type: 'button', text: 'ดาวน์โหลด .md',
           onclick: () => download(`${slug.value || 'handbook'}.md`, new Blob([text.value], { type: 'text/markdown;charset=utf-8' })),
@@ -567,6 +584,46 @@ function suggestSlug(draft) {
   return `${String(next).padStart(2, '0')}-${title}`;
 }
 
+// Uploads straight to Storage through a one-time link; returns the stored path.
+async function uploadPdf(file) {
+  const { path, uploadUrl } = await call('pdfUpload', { name: file.name, size: file.size });
+  const up = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: file });
+  if (!up.ok) throw new Error('อัปโหลดไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง');
+  return path;
+}
+
+// Opens a document's source PDF. The tab is opened first so the browser does not block it as a pop-up.
+async function viewPdf(docId) {
+  const tab = window.open('', '_blank');
+  try {
+    const { url } = await call('pdfView', { id: docId });
+    if (tab) tab.location = url; else location.assign(url);
+  } catch (err) {
+    if (tab) tab.close();
+    toast(err.message, 'error');
+  }
+}
+
+// Attaches (or replaces) the source PDF of a saved document without asking the AI.
+function attachPdf(doc, done) {
+  const input = el('input', { type: 'file', accept: 'application/pdf,.pdf' });
+  input.addEventListener('change', async () => {
+    const file = input.files[0];
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) { toast('ไฟล์ใหญ่เกิน 20 MB', 'error'); return; }
+    toast('กำลังอัปโหลด PDF…');
+    try {
+      const path = await uploadPdf(file);
+      await call('pdfAttach', { id: doc.id, path, name: file.name });
+      toast(`แนบ «${file.name}» เป็นต้นฉบับของเรื่องนี้แล้ว`);
+      done();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+  input.click();
+}
+
 let pdfBusy = false;
 function openPdfDialog() {
   const dlg = $('#pdfDialog');
@@ -595,14 +652,12 @@ $('#pdfStart').addEventListener('click', async () => {
   $('#pdfSteps').hidden = false;
   try {
     step('upload', 'active');
-    const { path, uploadUrl } = await call('pdfUpload', { name: file.name, size: file.size });
-    const up = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: file });
-    if (!up.ok) throw new Error('อัปโหลดไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง');
+    const path = await uploadPdf(file);
     step('upload', 'done');
     step('read', 'active');
     const { draft, viewUrl } = await call('pdfDraft', { path, name: file.name, hint: $('#pdfHint').value });
     step('read', 'done');
-    pdfDraft = { draft, viewUrl, name: file.name };
+    pdfDraft = { draft, viewUrl, name: file.name, path };
     pdfBusy = false;
     $('#pdfDialog').close();
     if (location.hash === '#/handbook/new') route();
