@@ -240,6 +240,7 @@ body.kiosk .sample.follow { font-size: .95rem; padding: 10px 14px; }
 .route.api { background: var(--api-soft); color: var(--api); }
 .route.hybrid { background: var(--accent-soft); color: var(--accent); }
 .route.abstain { background: var(--warn-soft); color: var(--warn); }
+.route.chat { background: var(--surface-2); color: var(--muted); }
 .backend { font-size: .8125rem; color: var(--muted); }
 .backend + .backend::before { content: "· "; }
 .sample-tag {

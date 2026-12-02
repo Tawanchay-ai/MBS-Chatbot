@@ -1,6 +1,7 @@
 // Routing plan, database query building and the Evidence Gate.
 
-const ROUTES = new Set(['document', 'api', 'hybrid', 'abstain']);
+const ROUTES = new Set(['document', 'api', 'hybrid', 'chat', 'abstain']);
+const CHAT_KINDS = new Set(['greet', 'thanks', 'bye', 'about']);
 const MAX_API_ROWS = 25;
 
 // backend → table, allowed filters (column: operator), ordering
@@ -41,6 +42,8 @@ export function planQuestion(planText, query) {
     docQuery,
     // Several conditions at once, or a comparison/recommendation: the answer step thinks first.
     reasoning: data.reasoning === true,
+    // route "chat": which fixed reply to send (greeting when the Router gave none)
+    chatKind: CHAT_KINDS.has(data.chat_kind) ? data.chat_kind : 'greet',
   };
 }
 

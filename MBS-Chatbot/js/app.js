@@ -234,14 +234,14 @@
       </div>
       <div class="foot-row">
         <div class="actions">
-          <button class="icon-btn ev-btn" type="button" data-ev="${m.id}" data-tip="${evTip}" aria-label="${evTip}" aria-expanded="${!!m.inlineOpen}">${icon('evidence')}${n ? `<span class="count-badge">${n}</span>` : ''}${label('ที่มา')}</button>
+          ${a.route === 'chat' ? '' : `<button class="icon-btn ev-btn" type="button" data-ev="${m.id}" data-tip="${evTip}" aria-label="${evTip}" aria-expanded="${!!m.inlineOpen}">${icon('evidence')}${n ? `<span class="count-badge">${n}</span>` : ''}${label('ที่มา')}</button>`}
           <button class="icon-btn" type="button" data-copy="${m.id}" data-tip="คัดลอก" aria-label="คัดลอกคำตอบ">${icon('copy')}${label('คัดลอก')}</button>
           <button class="icon-btn fb" type="button" data-fb="up" data-id="${m.id}" data-tip="ตอบตรงคำถาม" aria-label="ตอบตรงคำถาม" aria-pressed="${m.fb === 'up'}">${icon('up')}${label('ตรง')}</button>
           <button class="icon-btn fb" type="button" data-fb="down" data-id="${m.id}" data-tip="ตอบไม่ตรงคำถาม" aria-label="ตอบไม่ตรงคำถาม" aria-pressed="${m.fb === 'down'}">${icon('down')}${label('ไม่ตรง')}</button>
         </div>
         <span class="time">ตอบใน ${m.secs.toFixed(1)} วินาที</span>
       </div>
-      <div class="ev-inline ${m.inlineOpen ? 'open' : ''}">${evidenceHTML(a)}</div>`;
+      ${a.route === 'chat' ? '' : `<div class="ev-inline ${m.inlineOpen ? 'open' : ''}">${evidenceHTML(a)}</div>`}`;
   }
 
   function messageHTML(m) {

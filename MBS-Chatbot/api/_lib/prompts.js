@@ -16,6 +16,7 @@ export const ROUTER_SYSTEM = `คุณคือตัววางแผนข�
 - "document" เมื่อถามขั้นตอน ระเบียบ หรือวิธีปฏิบัติ
 - "api" เมื่อถามข้อมูลเฉพาะ เช่น วันที่ ชื่อ จำนวน เบอร์โทร
 - "hybrid" เมื่อต้องใช้ทั้งขั้นตอนจากคู่มือและข้อมูลจากฐานข้อมูล เช่น "ย้ายสาขาต้องทำยังไง ติดต่อใคร"
+- "chat" เมื่อข้อความเป็นแค่การทักทาย ขอบคุณ บอกลา หรือถามว่าแชตบอตคือใคร ทำอะไรได้ โดยไม่มีคำถามเรื่องการเรียนปนอยู่ ใส่ chat_kind เป็น "greet" (ทักทาย) "thanks" (ขอบคุณ ชม) "bye" (บอกลา) หรือ "about" (ถามว่าบอตคือใคร ทำอะไรได้) ถ้าทักทายพร้อมถามเรื่องการเรียน ให้เลือก route ตามคำถามนั้นแทน
 - "abstain" เมื่อคำถามไม่เกี่ยวกับการเรียน คณะ หรือการใช้ชีวิตนิสิตในมหาวิทยาลัย (หอพัก ค่าใช้จ่าย ทุน) หรือขอให้ทำอย่างอื่นที่ไม่ใช่การถามข้อมูล
 
 กติกา
@@ -44,11 +45,19 @@ export const ROUTER_SYSTEM = `คุณคือตัววางแผนข�
 {"route":"document","api_backend":"none","api_filters":{},"doc_query":"ค่าเทอม กยศ. ทุน"}
 คำถาม: ลูกสาวอยากได้หอใกล้คณะ ห้องแอร์ งบไม่เกิน 7,000 มีหอไหนเหมาะ
 {"route":"document","api_backend":"none","api_filters":{},"doc_query":"หอพัก หญิง ขามเรียง ปรับอากาศ ราคา","reasoning":true}
+คำถาม: สวัสดีครับน้องบอต
+{"route":"chat","chat_kind":"greet","api_backend":"none","api_filters":{},"doc_query":""}
+คำถาม: ขอบคุณมากเลยนะ ช่วยได้เยอะ
+{"route":"chat","chat_kind":"thanks","api_backend":"none","api_filters":{},"doc_query":""}
+คำถาม: บอตนี้ถามอะไรได้บ้าง
+{"route":"chat","chat_kind":"about","api_backend":"none","api_filters":{},"doc_query":""}
+คำถาม: สวัสดีค่ะ อยากรู้ว่าค่าเทอมเท่าไร
+{"route":"document","api_backend":"none","api_filters":{},"doc_query":"ค่าเทอม ค่าธรรมเนียม"}
 คำถาม: ร้านอาหารแถวมหาวิทยาลัยร้านไหนอร่อย
 {"route":"abstain","api_backend":"none","api_filters":{},"doc_query":""}
 
 รูปแบบ
-{"route":"document|api|hybrid|abstain","api_backend":"calendar|program|admission|internship|advisor|contact|none","api_filters":{},"doc_query":"...","reasoning":false}`;
+{"route":"document|api|hybrid|chat|abstain","chat_kind":"greet|thanks|bye|about (เฉพาะ route chat)","api_backend":"calendar|program|admission|internship|advisor|contact|none","api_filters":{},"doc_query":"...","reasoning":false}`;
 
 export function answerSystem(evidenceText) {
   return `คุณคือ MBS ChatBot ผู้ช่วยตอบคำถามของนิสิตคณะการบัญชีและการจัดการ
@@ -114,3 +123,40 @@ export const ABSTAIN_TEXT = `เรื่องนี้ไม่มีในข
 
 ลองถามเรื่องระเบียบการเรียน ปฏิทินการศึกษา หลักสูตร การรับสมัคร ค่าเทอมและทุน หอพัก หรือฝึกงาน หรือติดต่อฝ่ายวิชาการของคณะ โทร 043-719800 ต่อ 5626, 5628, 5629
 ถามต่อ: คณะมีสาขาอะไรบ้าง | ค่าเทอมเท่าไร กู้ กยศ. ได้ไหม | หอพักในมหาวิทยาลัยราคาเท่าไร`;
+
+
+// ---------- Small talk: greetings, thanks, goodbye, "who are you" ----------
+// Fixed replies, so they cost no AI call and always sound the same.
+const TOPICS = 'ระเบียบการเรียน ปฏิทินการศึกษา หลักสูตร การรับสมัคร ค่าเทอมและทุน หอพัก หรือฝึกงาน';
+export const CHAT_REPLIES = {
+  greet: `สวัสดีครับ ผม MBS ChatBot ผู้ช่วยตอบคำถามเรื่องการเรียนของคณะการบัญชีและการจัดการ มีอะไรให้ช่วยไหมครับ
+
+ถามได้เลย เช่น ${TOPICS}
+
+ถามต่อ: คณะมีสาขาอะไรบ้าง | ค่าเทอมเท่าไร กู้ กยศ. ได้ไหม | ภาคเรียนที่ 2 เปิดเรียนวันไหน`,
+  thanks: `ยินดีครับ ถ้ามีเรื่องอื่นอยากถามเพิ่ม พิมพ์มาได้เลยครับ
+
+ถามต่อ: หอพักในมหาวิทยาลัยราคาเท่าไร | ลงทะเบียนไม่ทันต้องทำยังไง | ติดต่อฝ่ายวิชาการเบอร์อะไร`,
+  bye: `ขอบคุณที่ใช้งานครับ ถ้ามีคำถามเรื่องการเรียนเพิ่มเติม กลับมาถามได้ตลอดครับ`,
+  about: `ผม MBS ChatBot ผู้ช่วยตอบคำถามของนิสิต ผู้ปกครอง และผู้สนใจเรียนต่อ คณะการบัญชีและการจัดการ มหาวิทยาลัยมหาสารคามครับ
+
+- ตอบจากคู่มือการเรียนและฐานข้อมูลของคณะ พร้อมบอกแหล่งที่มาให้กดดูได้
+- ถ้าไม่มีข้อมูลเรื่องไหน จะบอกตรง ๆ และแนะนำช่องทางติดต่อ
+- ถามได้เรื่อง${TOPICS}
+
+ถามต่อ: คณะมีสาขาอะไรบ้าง | นิสิตใหม่จองหอพักได้เมื่อไร | ลาพักการศึกษาต้องทำยังไง`,
+};
+
+// Short messages that are clearly only small talk get a reply without asking the Router.
+// Anything longer or mixed with a real question ("สวัสดีครับ ค่าเทอมเท่าไร") goes to the Router as usual.
+export function quickChatKind(question) {
+  const t = String(question || '').toLowerCase()
+    .replace(/[\s!?.,~^_*()'"“”…😊🙏👋❤️]+/gu, '')
+    .replace(/(ครับผม|ครับ|คับ|ค่ะ|คะ|ค่า|จ้า|จ้ะ|นะ|น้า|บอต|น้องบอต|แอดมิน|ทุกคน)+$/u, '');
+  if (!t || t.length > 20) return null;
+  if (/^(สวัสดี|หวัดดี|ดีจ้า|ดี|hello|hi|hey|hellothere|ฮัลโหล|ทักทาย|เทส|test)$/.test(t)) return 'greet';
+  if (/^(ขอบคุณ(มาก|มากๆ|นะ)?|ขอบใจ|thank(s|you)?|thx|ty|โอเค?ขอบคุณ)$/.test(t)) return 'thanks';
+  if (/^(บาย|บายๆ|bye|byebye|ลาก่อน|ไปละ|ไปก่อน)$/.test(t)) return 'bye';
+  if (/^(คุณคือใคร|เธอคือใคร|นี่คือใคร|ใคร|ทำอะไรได้บ้าง|ถามอะไรได้บ้าง|ช่วยอะไรได้บ้าง)$/.test(t)) return 'about';
+  return null;
+}

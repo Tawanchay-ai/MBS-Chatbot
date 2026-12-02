@@ -9,7 +9,7 @@
 import { chatJSON, chatStream, embed } from './_lib/llm.js';
 import { searchHandbook, queryTable, rpc } from './_lib/supabase.js';
 import { planQuestion, searchTerms, buildApiPath, evidenceGate } from './_lib/plan.js';
-import { ROUTER_SYSTEM, answerSystem, ABSTAIN_TEXT } from './_lib/prompts.js';
+import { ROUTER_SYSTEM, answerSystem, ABSTAIN_TEXT, CHAT_REPLIES, quickChatKind } from './_lib/prompts.js';
 
 const MAX_QUESTION = 500;
 const MAX_HISTORY = 4;
@@ -139,7 +139,23 @@ export default async function handler(req, res) {
     send({ type: 'done' });
   }
 
+  // Greetings, thanks and "who are you": a fixed friendly reply, no search and no evidence.
+  async function smallTalk(kind) {
+    const meta = { route: 'chat', backends: [], evidence: [], gate: { pass: true, text: 'ทักทาย ไม่ต้องค้นข้อมูล' } };
+    const text = CHAT_REPLIES[kind] || CHAT_REPLIES.greet;
+    send({ type: 'meta', ...meta });
+    send({ type: 'delta', text });
+    await finish(meta, text);
+  }
+
   try {
+    // 0. Obvious small talk ("สวัสดี", "ขอบคุณครับ") skips the Router entirely.
+    const quick = quickChatKind(question);
+    if (quick) {
+      await smallTalk(quick);
+      return;
+    }
+
     // 1. Router: choose the data sources
     send({ type: 'step', key: 'router' });
     const history = cleanHistory(body?.history);
@@ -161,6 +177,11 @@ export default async function handler(req, res) {
     if (cached) {
       send({ type: 'meta', ...cached.meta });
       await finish(cached.meta, cached.text, { cached: true });
+      return;
+    }
+
+    if (plan.route === 'chat') {
+      await smallTalk(plan.chatKind);
       return;
     }
 
