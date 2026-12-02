@@ -67,13 +67,14 @@ async function call(action, args = {}, retried = false) {
 
 // ---------------- small UI helpers ----------------
 let toastTimer;
-function toast(message, kind = '') {
+function toast(message, kind = '', action = null) {
   const t = $('#toast');
-  t.textContent = message;
+  t.replaceChildren(...[el('span', { text: message }),
+    action ? el('button', { class: 'btn small', type: 'button', text: action.label, onclick: () => { t.hidden = true; action.run(); } }) : null].filter(Boolean));
   t.className = `toast ${kind}`;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, kind === 'error' ? 7000 : 3500);
+  toastTimer = setTimeout(() => { t.hidden = true; }, action ? 15000 : kind === 'error' ? 7000 : 3500);
 }
 
 function confirmBox(text, yesLabel = 'ยืนยัน') {
@@ -159,6 +160,7 @@ async function start() {
   if (!schema) schema = await call('schema');
   renderNav();
   route();
+  refreshDrafts();
 }
 
 function renderNav() {
@@ -370,20 +372,37 @@ async function renderHandbook(openId) {
         el('button', { class: 'btn', type: 'button', text: 'สร้างจาก PDF', onclick: openPdfDialog }),
         el('button', { class: 'btn primary', type: 'button', text: '+ เรื่องใหม่', onclick: () => { location.hash = '#/handbook/new'; } }))),
     el('div', { class: 'hb' },
-      el('aside', { class: 'card doc-list', 'aria-label': 'รายชื่อเรื่อง' }, search, listBox),
+      el('aside', { class: 'card doc-list', 'aria-label': 'รายชื่อเรื่อง' }, el('div', { id: 'draftBox' }), search, listBox),
       editorBox),
   );
 
   if (openId === 'new') {
     current = { id: null, slug: '', content: '# ชื่อเรื่อง\n\nแหล่งที่มา: \nปรับปรุงล่าสุด: \n\n## หัวข้อย่อยแรก\n\nเนื้อหา\n', searchable: true, updated_at: null };
-    if (pdfDraft) {
-      current = { ...current, slug: suggestSlug(pdfDraft.draft), content: pdfDraft.draft, fromPdf: pdfDraft };
-      pdfDraft = null;
-    }
     drawList();
+    drawDrafts();
     drawEditor(editorBox, drawList);
     return;
   }
+  if (String(openId).startsWith('draft-')) {
+    current = null;
+    drawList();
+    drawDrafts();
+    editorBox.replaceChildren(el('p', { class: 'loading', text: 'กำลังเปิดร่าง…' }));
+    try {
+      const { draft, viewUrl } = await call('draftGet', { id: openId.slice(6) });
+      if (mine !== renderId) return;
+      current = {
+        id: null, slug: suggestSlug(draft.text || ''), content: draft.text || '', searchable: true, updated_at: null,
+        fromPdf: { draftId: draft.id, path: draft.path, name: draft.name, viewUrl },
+      };
+      drawDrafts();
+      drawEditor(editorBox, drawList);
+    } catch (err) {
+      if (mine === renderId) editorBox.replaceChildren(el('p', { class: 'form-error', text: err.message }));
+    }
+    return;
+  }
+  drawDrafts();
   const pick = docs.find(d => String(d.id) === String(openId)) || docs.find(d => d.searchable) || docs[0];
   if (!pick) {
     current = null;
@@ -461,6 +480,8 @@ function drawEditor(box, redrawList) {
       if (isNew && doc.fromPdf) {
         try {
           await call('pdfAttach', { id: res.doc.id, path: doc.fromPdf.path, name: doc.fromPdf.name });
+          if (doc.fromPdf.draftId) await call('draftDelete', { id: doc.fromPdf.draftId });
+          refreshDrafts();
         } catch (err) {
           toast(`บันทึกเรื่องแล้ว แต่ผูก PDF ต้นฉบับไม่สำเร็จ (${err.message}) ใช้ปุ่ม "แนบ PDF" ได้`, 'error');
         }
@@ -495,7 +516,7 @@ function drawEditor(box, redrawList) {
     }
   }
 
-  box.replaceChildren(
+  box.replaceChildren(...[
     el('div', { class: 'editor-head' },
       el('h2', { text: isNew ? 'เรื่องใหม่' : (doc.title || doc.slug) }),
       el('div', { class: 'toolbar' },
@@ -526,7 +547,7 @@ function drawEditor(box, redrawList) {
       el('label', {}, el('span', {}, 'เนื้อหา ', el('span', { class: 'hint', text: '# ชื่อเรื่อง · ## หัวข้อย่อย · **ตัวหนา** · - รายการ' })), text),
       outline),
     el('div', { class: 'editor-foot' }, status, el('span', { class: 'toolbar' }, el('span', { class: 'hint', text: 'Ctrl+S' }), saveBtn)),
-  );
+  ].filter(Boolean));  // replaceChildren() would print a skipped (null) part as the text "null"
   update();
   redrawList();
 }
@@ -575,7 +596,71 @@ async function openHistory(doc, textArea, onChange) {
   };
 }
 // ---------------- create a draft from a PDF ----------------
-let pdfDraft = null;  // { draft, name, viewUrl } waiting to open in the "new document" editor
+// ---------- drafts being read in the background ----------
+// The AI reading runs in its own request (draftRun) and stores the result on the server,
+// so it keeps going while staff work on other pages; this page only polls the status.
+let draftList = [];
+let draftPoll = null;
+const draftSeen = new Map();  // id → last status shown, to announce each finished draft once
+
+function runDraft(draftId) {
+  draftSeen.set(draftId, 'reading');
+  call('draftRun', { id: draftId }).catch(() => {}).finally(refreshDrafts);
+  refreshDrafts();
+}
+
+async function refreshDrafts() {
+  if (!auth) return;
+  try {
+    ({ drafts: draftList } = await call('drafts'));
+  } catch { return; }
+  for (const d of draftList) {
+    const before = draftSeen.get(d.id);
+    if (before === 'reading' && d.status === 'ready') {
+      toast(`ร่างจาก «${d.name}» เสร็จแล้ว`, '', { label: 'เปิดร่าง', run: () => { location.hash = `#/handbook/draft-${d.id}`; } });
+    } else if (before === 'reading' && d.status === 'failed') {
+      toast(`อ่าน «${d.name}» ไม่สำเร็จ: ${d.error}`, 'error');
+    }
+    draftSeen.set(d.id, d.status);
+  }
+  drawDrafts();
+  clearTimeout(draftPoll);
+  if (draftList.some(d => d.status === 'reading')) draftPoll = setTimeout(refreshDrafts, 5000);
+}
+
+function drawDrafts() {
+  const box = document.getElementById('draftBox');
+  if (!box) return;
+  if (!draftList.length) { box.replaceChildren(); return; }
+  const since = d => Math.max(0, Math.round((Date.now() - Date.parse(d.created_at)) / 1000));
+  const open = location.hash.startsWith('#/handbook/draft-') ? location.hash.slice(17) : '';
+  box.replaceChildren(
+    el('h3', { class: 'draft-head', text: 'ร่างจาก PDF' }),
+    el('ul', { class: 'draft-list' }, ...draftList.map(d => el('li', { class: `draft ${d.status}` },
+      el('div', { class: 'draft-name', title: d.name, text: d.name }),
+      el('div', { class: 'draft-state' },
+        d.status === 'reading' ? el('span', { class: 'badge', text: `กำลังอ่าน… ${since(d)} วินาที` })
+          : d.status === 'ready' ? el('span', { class: 'badge ok', text: 'พร้อมตรวจ' })
+            : el('span', { class: 'badge off', title: d.error || '', text: 'ไม่สำเร็จ' }),
+        d.status === 'ready' ? el('button', {
+          class: 'btn small', type: 'button', text: String(d.id) === open ? 'เปิดอยู่' : 'เปิดร่าง', disabled: String(d.id) === open,
+          onclick: () => { location.hash = `#/handbook/draft-${d.id}`; },
+        }) : null,
+        d.status === 'failed' ? el('button', { class: 'btn small', type: 'button', text: 'ลองใหม่', onclick: () => runDraft(d.id) }) : null,
+        d.status !== 'reading' ? el('button', {
+          class: 'btn small danger', type: 'button', text: 'ลบ',
+          onclick: async () => {
+            if (!(await confirmBox(`ลบร่างจาก «${d.name}»? (ไฟล์ PDF จะถูกลบภายหลังถ้าไม่ได้แนบกับเรื่องใด)`, 'ลบร่าง'))) return;
+            try {
+              await call('draftDelete', { id: d.id });
+              if (String(d.id) === open) { dirty = false; location.hash = '#/handbook'; }
+              refreshDrafts();
+            } catch (err) { toast(err.message, 'error'); }
+          },
+        }) : null),
+      d.status === 'failed' && d.error ? el('div', { class: 'draft-error', text: d.error }) : null))),
+  );
+}
 
 // Next free number + the title, e.g. "21-ประกาศค่าธรรมเนียม-2570"
 function suggestSlug(draft) {
@@ -654,15 +739,11 @@ $('#pdfStart').addEventListener('click', async () => {
     step('upload', 'active');
     const path = await uploadPdf(file);
     step('upload', 'done');
-    step('read', 'active');
-    const { draft, viewUrl } = await call('pdfDraft', { path, name: file.name, hint: $('#pdfHint').value });
-    step('read', 'done');
-    pdfDraft = { draft, viewUrl, name: file.name, path };
+    const { draft } = await call('draftCreate', { path, name: file.name, hint: $('#pdfHint').value });
+    runDraft(draft.id);
     pdfBusy = false;
     $('#pdfDialog').close();
-    if (location.hash === '#/handbook/new') route();
-    else location.hash = '#/handbook/new';
-    toast('สร้างร่างแล้ว ตรวจและแก้ก่อนกดบันทึก');
+    toast(`กำลังอ่าน «${file.name}» ในเบื้องหลัง ทำงานอื่นต่อได้เลย ระบบจะแจ้งเมื่อร่างเสร็จ`);
   } catch (e) {
     err.textContent = e.message;
     err.hidden = false;

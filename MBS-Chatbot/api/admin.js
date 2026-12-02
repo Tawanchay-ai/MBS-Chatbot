@@ -17,7 +17,11 @@
 //   revision  { revision_id }               → { revision }
 //   exportDocs                              → { docs }     all documents with content (backup)
 //   pdfUpload { name, size }                → { path, uploadUrl }  the browser PUTs the PDF to uploadUrl
-//   pdfDraft  { path, name, hint? }         → { draft, viewUrl }   AI reads the PDF and writes a draft document
+//   draftCreate { path, name, hint? }       → { draft }    queue a draft for an uploaded PDF (returns at once)
+//   draftRun    { id }                      → { draft }    AI reads the PDF; result saved in handbook_drafts (slow)
+//   drafts                                  → { drafts }   status of all drafts: reading | ready | failed
+//   draftGet    { id }                      → { draft, viewUrl }   text of a finished draft
+//   draftDelete { id }                      → { ok }
 //   pdfAttach { id, path, name }            → { doc }      link an uploaded PDF to a document as its source
 //   pdfView   { id }                        → { url }      one-hour link to a document's source PDF
 // PDFs left unlinked for over a day (unsaved drafts, replaced files, deleted documents) are removed on the next upload.
@@ -242,18 +246,68 @@ const ACTIONS = {
     return { path, uploadUrl: await storageUploadUrl(token, PDF_BUCKET, path) };
   },
 
-  async pdfDraft(token, body) {
+  // Background drafting: draftCreate returns at once; draftRun does the slow AI reading and stores the result
+  // in handbook_drafts, so the page can close its dialog, poll `drafts`, and even be reloaded meanwhile.
+  async draftCreate(token, body) {
     const path = String(body.path || '');
     if (!PDF_PATH.test(path)) throw new InputError('ไม่พบไฟล์ที่อัปโหลด');
-    const name = String(body.name || 'document.pdf').replace(/[\r\n]/g, ' ').slice(0, 150);
-    const hint = String(body.hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 300);
-    const file = await storageDownload(token, PDF_BUCKET, path);
-    if (file.subarray(0, 5).toString('latin1') !== '%PDF-') throw new InputError('ไฟล์นี้ไม่ใช่ PDF');
-    const today = new Date().toLocaleDateString('th-TH', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Bangkok' });
-    let draft = await readPdf(PDF_DRAFT_SYSTEM, pdfDraftPrompt({ filename: name, today, hint }), file.toString('base64'), name);
-    draft = String(draft || '').replace(/^```(?:markdown|md)?\s*\n/i, '').replace(/\n```\s*$/, '').trim();
-    if (!draft) throw new HttpError(502, 'empty', 'AI อ่านไฟล์นี้ไม่ได้ ลองไฟล์ที่ชัดกว่านี้ หรือพิมพ์เนื้อหาเอง');
-    return { draft, viewUrl: await storageViewUrl(token, PDF_BUCKET, path) };
+    const row = {
+      pdf_path: path,
+      pdf_name: String(body.name || 'document.pdf').replace(/[\r\n]/g, ' ').slice(0, 150),
+      hint: String(body.hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 300) || null,
+    };
+    const [draft] = await userRequest(token, 'handbook_drafts', { method: 'POST', body: row, prefer: 'return=representation' });
+    return { draft: listDraft(draft) };
+  },
+
+  async draftRun(token, body) {
+    const draftId = id(body.id);
+    const [row] = await userRequest(token, `handbook_drafts?id=eq.${draftId}&select=*`);
+    if (!row) throw new HttpError(404, 'not_found', 'ไม่พบร่างนี้ อาจถูกลบไปแล้ว');
+    if (row.status === 'ready') return { draft: listDraft(row) };
+    if (row.status === 'failed' || Date.now() - Date.parse(row.created_at) > DRAFT_TIMEOUT_MS) {
+      // "ลองใหม่": back to reading, with a fresh clock for the time-out check
+      await userRequest(token, `handbook_drafts?id=eq.${draftId}`, {
+        method: 'PATCH', body: { status: 'reading', error: null, created_at: new Date().toISOString(), finished_at: null },
+      });
+    }
+    const finish = patch => userRequest(token, `handbook_drafts?id=eq.${draftId}`, {
+      method: 'PATCH', body: { ...patch, finished_at: new Date().toISOString() }, prefer: 'return=representation',
+    });
+    try {
+      const file = await storageDownload(token, PDF_BUCKET, row.pdf_path);
+      if (file.subarray(0, 5).toString('latin1') !== '%PDF-') throw new InputError('ไฟล์นี้ไม่ใช่ PDF');
+      const today = new Date().toLocaleDateString('th-TH', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Bangkok' });
+      let text = await readPdf(PDF_DRAFT_SYSTEM, pdfDraftPrompt({ filename: row.pdf_name, today, hint: row.hint }), file.toString('base64'), row.pdf_name);
+      text = String(text || '').replace(/^```(?:markdown|md)?\s*\n/i, '').replace(/\n```\s*$/, '').trim();
+      if (!text) throw new InputError('AI อ่านไฟล์นี้ไม่ได้ ลองไฟล์ที่ชัดกว่านี้ หรือพิมพ์เนื้อหาเอง');
+      const [done] = await finish({ status: 'ready', draft: text, error: null });
+      return { draft: listDraft(done) };
+    } catch (err) {
+      const busy = err?.status === 429 || err?.status === 503;
+      const message = err instanceof InputError ? err.message
+        : busy ? 'ระบบ AI ไม่ว่างหรือโควตาหมด ลบร่างนี้แล้วลองใหม่ภายหลัง'
+          : 'อ่านไฟล์ไม่สำเร็จ ลบร่างนี้แล้วลองใหม่ หรือพิมพ์เนื้อหาเอง';
+      console.error('[admin] draftRun failed:', err?.message || err);
+      const [failed] = await finish({ status: 'failed', error: message }).catch(() => [null]);
+      return { draft: listDraft(failed || { ...row, status: 'failed', error: message }) };
+    }
+  },
+
+  async drafts(token) {
+    const rows = await userRequest(token, 'handbook_drafts?select=id,pdf_name,status,error,created_by,created_at,finished_at&order=created_at.desc&limit=50');
+    return { drafts: rows.map(listDraft) };
+  },
+
+  async draftGet(token, body) {
+    const [row] = await userRequest(token, `handbook_drafts?id=eq.${id(body.id)}&select=*`);
+    if (!row) throw new HttpError(404, 'not_found', 'ไม่พบร่างนี้ อาจถูกลบไปแล้ว');
+    return { draft: { ...listDraft(row), text: row.draft, path: row.pdf_path }, viewUrl: await storageViewUrl(token, PDF_BUCKET, row.pdf_path) };
+  },
+
+  async draftDelete(token, body) {
+    await userRequest(token, `handbook_drafts?id=eq.${id(body.id)}`, { method: 'DELETE', prefer: 'return=minimal' });
+    return { ok: true };
   },
 
   async pdfAttach(token, body) {
@@ -278,6 +332,17 @@ const ACTIONS = {
     return { docs };
   },
 };
+
+// A draft still "reading" after this long was cut off (function time limit or a crash).
+const DRAFT_TIMEOUT_MS = 3 * 60 * 1000;
+function listDraft(r) {
+  const stuck = r.status === 'reading' && Date.now() - Date.parse(r.created_at) > DRAFT_TIMEOUT_MS;
+  return {
+    id: r.id, name: r.pdf_name, created_by: r.created_by, created_at: r.created_at, finished_at: r.finished_at,
+    status: stuck ? 'failed' : r.status,
+    error: stuck ? 'อ่านไฟล์นานเกินกำหนด ลบร่างนี้แล้วลองใหม่ หรือแบ่งไฟล์ให้เล็กลง' : r.error,
+  };
+}
 
 // Best effort: a failed cleanup never blocks an upload.
 async function removeStalePdfs(token) {

@@ -199,3 +199,37 @@ as $$
 $$;
 revoke all on function stale_handbook_pdfs() from public;
 grant execute on function stale_handbook_pdfs() to authenticated;
+
+-- ---------- ร่างจาก PDF ที่ AI อ่านในเบื้องหลัง ----------
+-- 1 แถว = PDF 1 ไฟล์ที่สั่งให้ AI ร่าง ลบแถวเมื่อบันทึกร่างเป็นเรื่องแล้ว หรือเมื่อกดลบร่าง
+create table if not exists handbook_drafts (
+  id           bigserial primary key,
+  pdf_path     text not null,                -- ชื่อไฟล์ใน bucket handbook-sources
+  pdf_name     text not null,                -- ชื่อไฟล์เดิมที่อัปโหลด
+  hint         text,                         -- หมายเหตุที่เจ้าหน้าที่บอก AI
+  status       text not null default 'reading' check (status in ('reading', 'ready', 'failed')),
+  draft        text,
+  error        text,
+  created_by   text default (auth.jwt() ->> 'email'),
+  created_at   timestamptz not null default now(),
+  finished_at  timestamptz
+);
+alter table handbook_drafts enable row level security;
+drop policy if exists "admin all" on handbook_drafts;
+create policy "admin all" on handbook_drafts for all to authenticated using (is_admin()) with check (is_admin());
+
+-- PDF ที่ร่างยังใช้อยู่ไม่ถือว่าค้าง
+create or replace function stale_handbook_pdfs()
+returns setof text
+language sql
+stable
+security invoker
+set search_path = public, storage
+as $$
+  select o.name from storage.objects o
+  where o.bucket_id = 'handbook-sources'
+    and o.created_at < now() - interval '1 day'
+    and not exists (select 1 from public.handbook_docs d where d.source_pdf = o.name)
+    and not exists (select 1 from public.handbook_drafts r where r.pdf_path = o.name)
+  limit 100;
+$$;

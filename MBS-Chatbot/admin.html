@@ -86,18 +86,18 @@
       <button class="icon-btn" type="button" id="pdfClose" aria-label="ปิด">✕</button>
     </div>
     <div class="dialog-body">
-      <p class="muted">AI อ่านไฟล์ (รวมไฟล์สแกน) แล้วร่างเป็นเรื่องในคู่มือ คุณตรวจและแก้ร่างก่อนกดบันทึก ระบบยังไม่เปลี่ยนข้อมูลใด ๆ จนกว่าจะบันทึก</p>
+      <p class="muted">AI อ่านไฟล์ (รวมไฟล์สแกน) ในเบื้องหลังแล้วร่างเป็นเรื่องในคู่มือ คุณตรวจและแก้ร่างก่อนกดบันทึก ระบบยังไม่เปลี่ยนข้อมูลใด ๆ จนกว่าจะบันทึก</p>
       <label>ไฟล์ PDF (ไม่เกิน 20 MB)<input type="file" id="pdfFile" accept="application/pdf,.pdf"></label>
       <label>บอก AI เพิ่มเติม (ไม่บังคับ)<input type="text" id="pdfHint" maxlength="300" placeholder="เช่น เน้นเฉพาะภาคปลาย หรือ ตัดส่วนของปริญญาโทออก"></label>
       <ol class="pdf-steps" id="pdfSteps" hidden>
         <li data-step="upload">อัปโหลดไฟล์</li>
-        <li data-step="read">AI อ่านเอกสารและร่างเนื้อหา (ประมาณ 30–90 วินาที)</li>
+        <li data-step="read">AI อ่านเอกสารต่อในเบื้องหลัง (ประมาณ 30–90 วินาที) ปิดหน้าต่างนี้แล้วทำงานอื่นได้ ร่างจะขึ้นในกล่อง "ร่างจาก PDF"</li>
       </ol>
       <p class="form-error" id="pdfError" role="alert" hidden></p>
     </div>
     <div class="dialog-foot">
       <button class="btn" type="button" id="pdfCancel">ยกเลิก</button>
-      <button class="btn primary" type="button" id="pdfStart">อ่านไฟล์และสร้างร่าง</button>
+      <button class="btn primary" type="button" id="pdfStart">อัปโหลดและเริ่มอ่าน</button>
     </div>
   </dialog>
 
