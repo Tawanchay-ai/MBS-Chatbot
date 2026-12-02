@@ -97,6 +97,39 @@ export async function userRequest(token, path, { method = 'GET', body, prefer } 
   return parse(res, `${method} ${path.split('?')[0]}`);
 }
 
+// ---------- Admin: PDF files in Storage (bucket "handbook-sources", admins only) ----------
+function storageBase() {
+  const url = process.env.SUPABASE_URL;
+  if (!url) throw new Error('Missing environment variable SUPABASE_URL');
+  return `${url.replace(/\/$/, '')}/storage/v1`;
+}
+const storageHeaders = token => ({ apikey: process.env.SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` });
+const objectPath = (bucket, path) => `${bucket}/${path.split('/').map(encodeURIComponent).join('/')}`;
+
+// A one-time URL the browser PUTs the file to (the file never passes through Vercel).
+export async function storageUploadUrl(token, bucket, path) {
+  const res = await fetch(`${storageBase()}/object/upload/sign/${objectPath(bucket, path)}`, {
+    method: 'POST', headers: { ...storageHeaders(token), 'Content-Type': 'application/json' }, body: '{}',
+  });
+  const json = await parse(res, 'storage sign upload');
+  return `${storageBase()}${json.url}`;
+}
+
+// A link to open the file for one hour.
+export async function storageViewUrl(token, bucket, path) {
+  const res = await fetch(`${storageBase()}/object/sign/${objectPath(bucket, path)}`, {
+    method: 'POST', headers: { ...storageHeaders(token), 'Content-Type': 'application/json' }, body: JSON.stringify({ expiresIn: 3600 }),
+  });
+  const json = await parse(res, 'storage sign view');
+  return `${storageBase()}${json.signedURL}`;
+}
+
+export async function storageDownload(token, bucket, path) {
+  const res = await fetch(`${storageBase()}/object/authenticated/${objectPath(bucket, path)}`, { headers: storageHeaders(token) });
+  if (!res.ok) await parse(res, 'storage download');
+  return Buffer.from(await res.arrayBuffer());
+}
+
 // Used by scripts/ingest.mjs only (needs the service_role key, never in the browser).
 export async function adminRequest(path, { method = 'GET', body, prefer } = {}) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;

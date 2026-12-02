@@ -366,6 +366,7 @@ async function renderHandbook(openId) {
         el('p', { text: `ข้อมูลหลักที่แชตบอตใช้ตอบ ${docs.length} เรื่อง กดบันทึกแล้วระบบสร้างดัชนีค้นหาให้อัตโนมัติ แชตบอตใช้ข้อมูลใหม่ทันที` })),
       el('div', { class: 'toolbar' },
         el('button', { class: 'btn', type: 'button', text: 'ดาวน์โหลดทั้งหมด (.zip)', onclick: exportAll }),
+        el('button', { class: 'btn', type: 'button', text: 'สร้างจาก PDF', onclick: openPdfDialog }),
         el('button', { class: 'btn primary', type: 'button', text: '+ เรื่องใหม่', onclick: () => { location.hash = '#/handbook/new'; } }))),
     el('div', { class: 'hb' },
       el('aside', { class: 'card doc-list', 'aria-label': 'รายชื่อเรื่อง' }, search, listBox),
@@ -374,6 +375,10 @@ async function renderHandbook(openId) {
 
   if (openId === 'new') {
     current = { id: null, slug: '', content: '# ชื่อเรื่อง\n\nแหล่งที่มา: \nปรับปรุงล่าสุด: \n\n## หัวข้อย่อยแรก\n\nเนื้อหา\n', searchable: true, updated_at: null };
+    if (pdfDraft) {
+      current = { ...current, slug: suggestSlug(pdfDraft.draft), content: pdfDraft.draft, fromPdf: pdfDraft };
+      pdfDraft = null;
+    }
     drawList();
     drawEditor(editorBox, drawList);
     return;
@@ -414,7 +419,8 @@ function drawEditor(box, redrawList) {
   const status = el('span', { class: 'status' });
   const saveBtn = el('button', { class: 'btn primary', type: 'button', text: 'บันทึก' });
 
-  const original = JSON.stringify([doc.slug, doc.content, doc.searchable !== false]);
+  // A draft made from a PDF counts as unsaved from the start, so leaving the page asks first.
+  const original = doc.fromPdf ? '' : JSON.stringify([doc.slug, doc.content, doc.searchable !== false]);
   function update() {
     dirty = JSON.stringify([slug.value, text.value, searchable.checked]) !== original;
     status.textContent = dirty ? '● มีการแก้ไขที่ยังไม่ได้บันทึก' : (isNew ? 'เรื่องใหม่ ยังไม่ได้บันทึก' : `บันทึกล่าสุด ${thaiDateTime(doc.updated_at)}${doc.updated_by ? ` โดย ${doc.updated_by}` : ''}`);
@@ -429,6 +435,8 @@ function drawEditor(box, redrawList) {
     if (emptyHeads) warn.push(`มี ${emptyHeads} หัวข้อที่ไม่มีเนื้อหา หัวข้อนี้จะไม่ถูกใช้ตอบ`);
     if (chunks.some(c => c.content.length > 3000)) warn.push('บางหัวข้อยาวเกิน 3,000 ตัวอักษร ลองแบ่งเป็นหลายหัวข้อ (##) เพื่อให้แชตบอตค้นเจอแม่นขึ้น');
     if (!searchable.checked) warn.push('เรื่องนี้ตั้งเป็น "ไม่ใช้ตอบ" แชตบอตจะไม่เห็นเนื้อหานี้');
+    const unsure = (text.value.match(/^.*⚠️.*$/gm) || []).length;
+    if (doc.fromPdf && unsure) warn.push(`AI ทำเครื่องหมายไว้ ${unsure} จุดที่อ่านไม่ชัด ตรวจกับต้นฉบับแล้วแก้หรือลบเครื่องหมายก่อนบันทึก`);
     warnings.replaceChildren(...warn.map(w => el('p', { text: `⚠️ ${w}` })));
 
     outline.replaceChildren(
@@ -493,6 +501,9 @@ function drawEditor(box, redrawList) {
       el('label', {}, 'รหัสเรื่อง', slug,
         el('span', { class: 'hint', id: 'slugHint', text: 'ใช้เรียงลำดับและอ้างอิง เช่น 15-หอพักนิสิต (ไม่มีช่องว่าง)' })),
       el('label', { class: 'check' }, searchable, 'ให้แชตบอตใช้ตอบ')),
+    doc.fromPdf ? el('p', { class: 'draft-banner' },
+      el('span', { text: `ร่างนี้ AI ถอดจาก «${doc.fromPdf.name}» ตรวจตัวเลข วันที่ และชื่อแบบฟอร์มกับต้นฉบับทุกจุดก่อนกดบันทึก ถ้ามีเรื่องเดิมที่ข้อมูลซ้ำกัน ให้แก้เรื่องนั้นให้ตรงกันด้วย` }),
+      el('a', { class: 'btn small', href: doc.fromPdf.viewUrl, target: '_blank', rel: 'noopener', text: 'เปิด PDF ต้นฉบับ ↗' })) : null,
     warnings,
     el('div', { class: 'editor-body' },
       el('label', {}, el('span', {}, 'เนื้อหา ', el('span', { class: 'hint', text: '# ชื่อเรื่อง · ## หัวข้อย่อย · **ตัวหนา** · - รายการ' })), text),
@@ -546,6 +557,66 @@ async function openHistory(doc, textArea, onChange) {
     toast('นำฉบับเก่ามาไว้ในช่องแก้ไขแล้ว กด "บันทึก" เพื่อใช้ฉบับนี้');
   };
 }
+// ---------------- create a draft from a PDF ----------------
+let pdfDraft = null;  // { draft, name, viewUrl } waiting to open in the "new document" editor
+
+// Next free number + the title, e.g. "21-ประกาศค่าธรรมเนียม-2570"
+function suggestSlug(draft) {
+  const next = Math.max(0, ...docs.map(d => Number((/^(\d+)-/.exec(d.slug) || [])[1]) || 0)) + 1;
+  const title = docTitle(draft, 'เรื่องใหม่').replace(/[^\p{L}\p{M}\p{N}\s._-]/gu, ' ').trim().replace(/\s+/g, '-').slice(0, 60);
+  return `${String(next).padStart(2, '0')}-${title}`;
+}
+
+let pdfBusy = false;
+function openPdfDialog() {
+  const dlg = $('#pdfDialog');
+  $('#pdfFile').value = '';
+  $('#pdfHint').value = '';
+  $('#pdfError').hidden = true;
+  $('#pdfSteps').hidden = true;
+  for (const li of document.querySelectorAll('#pdfSteps li')) li.className = '';
+  $('#pdfStart').disabled = false;
+  dlg.showModal();
+}
+const closePdf = () => { if (!pdfBusy) $('#pdfDialog').close(); };
+$('#pdfClose').addEventListener('click', closePdf);
+$('#pdfCancel').addEventListener('click', closePdf);
+$('#pdfDialog').addEventListener('cancel', e => { if (pdfBusy) e.preventDefault(); });
+
+$('#pdfStart').addEventListener('click', async () => {
+  const file = $('#pdfFile').files[0];
+  const err = $('#pdfError');
+  err.hidden = true;
+  if (!file) { err.textContent = 'เลือกไฟล์ PDF ก่อน'; err.hidden = false; return; }
+  if (file.size > 20 * 1024 * 1024) { err.textContent = 'ไฟล์ใหญ่เกิน 20 MB'; err.hidden = false; return; }
+  const step = (name, state) => { document.querySelector(`#pdfSteps li[data-step="${name}"]`).className = state; };
+  pdfBusy = true;
+  $('#pdfStart').disabled = true;
+  $('#pdfSteps').hidden = false;
+  try {
+    step('upload', 'active');
+    const { path, uploadUrl } = await call('pdfUpload', { name: file.name, size: file.size });
+    const up = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: file });
+    if (!up.ok) throw new Error('อัปโหลดไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง');
+    step('upload', 'done');
+    step('read', 'active');
+    const { draft, viewUrl } = await call('pdfDraft', { path, name: file.name, hint: $('#pdfHint').value });
+    step('read', 'done');
+    pdfDraft = { draft, viewUrl, name: file.name };
+    pdfBusy = false;
+    $('#pdfDialog').close();
+    if (location.hash === '#/handbook/new') route();
+    else location.hash = '#/handbook/new';
+    toast('สร้างร่างแล้ว ตรวจและแก้ก่อนกดบันทึก');
+  } catch (e) {
+    err.textContent = e.message;
+    err.hidden = false;
+    $('#pdfStart').disabled = false;
+  } finally {
+    pdfBusy = false;
+  }
+});
+
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
 
 async function exportAll() {

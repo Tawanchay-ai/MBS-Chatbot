@@ -16,12 +16,19 @@
 //   revisions { id }                        → { revisions }
 //   revision  { revision_id }               → { revision }
 //   exportDocs                              → { docs }     all documents with content (backup)
-import { authToken, userRequest, SupabaseError } from './_lib/supabase.js';
+//   pdfUpload { name, size }                → { path, uploadUrl }  the browser PUTs the PDF to uploadUrl
+//   pdfDraft  { path, name, hint? }         → { draft, viewUrl }   AI reads the PDF and writes a draft document
+import { authToken, userRequest, SupabaseError, storageUploadUrl, storageViewUrl, storageDownload } from './_lib/supabase.js';
 import { TABLES, cleanRow, cleanSlug, InputError } from './_lib/admin-tables.js';
-import { embed, providerInfo } from './_lib/llm.js';
+import { embed, providerInfo, readPdf } from './_lib/llm.js';
+import { PDF_DRAFT_SYSTEM, pdfDraftPrompt } from './_lib/prompts.js';
+import { randomUUID } from 'node:crypto';
 import { chunkDoc, docTitle, PLACEHOLDER } from '../js/handbook-chunks.js';
 
 const MAX_DOC = 200_000;
+const PDF_BUCKET = 'handbook-sources';
+const MAX_PDF = 20 * 1024 * 1024;  // also enforced by the bucket (supabase/admin.sql)
+const PDF_PATH = /^\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\.pdf$/;
 const LOGIN_LIMIT = 10;  // attempts per minute per IP
 
 const attempts = new Map();
@@ -218,6 +225,31 @@ const ACTIONS = {
     const [revision] = await userRequest(token, `handbook_revisions?id=eq.${id(body.revision_id)}&select=*`);
     if (!revision) throw new HttpError(404, 'not_found', 'ไม่พบฉบับนี้');
     return { revision };
+  },
+
+  async pdfUpload(token, body) {
+    const name = String(body.name || '').trim();
+    const size = Number(body.size);
+    if (!/\.pdf$/i.test(name)) throw new InputError('เลือกไฟล์ PDF (.pdf)');
+    if (!Number.isFinite(size) || size <= 0) throw new InputError('ไฟล์ว่างเปล่า');
+    if (size > MAX_PDF) throw new InputError('ไฟล์ใหญ่เกิน 20 MB แบ่งไฟล์หรือบีบอัดก่อน');
+    // Stored under a random name; the real file name is passed again when drafting.
+    const path = `${new Date().toISOString().slice(0, 10)}/${randomUUID()}.pdf`;
+    return { path, uploadUrl: await storageUploadUrl(token, PDF_BUCKET, path) };
+  },
+
+  async pdfDraft(token, body) {
+    const path = String(body.path || '');
+    if (!PDF_PATH.test(path)) throw new InputError('ไม่พบไฟล์ที่อัปโหลด');
+    const name = String(body.name || 'document.pdf').replace(/[\r\n]/g, ' ').slice(0, 150);
+    const hint = String(body.hint || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 300);
+    const file = await storageDownload(token, PDF_BUCKET, path);
+    if (file.subarray(0, 5).toString('latin1') !== '%PDF-') throw new InputError('ไฟล์นี้ไม่ใช่ PDF');
+    const today = new Date().toLocaleDateString('th-TH', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Bangkok' });
+    let draft = await readPdf(PDF_DRAFT_SYSTEM, pdfDraftPrompt({ filename: name, today, hint }), file.toString('base64'), name);
+    draft = String(draft || '').replace(/^```(?:markdown|md)?\s*\n/i, '').replace(/\n```\s*$/, '').trim();
+    if (!draft) throw new HttpError(502, 'empty', 'AI อ่านไฟล์นี้ไม่ได้ ลองไฟล์ที่ชัดกว่านี้ หรือพิมพ์เนื้อหาเอง');
+    return { draft, viewUrl: await storageViewUrl(token, PDF_BUCKET, path) };
   },
 
   async exportDocs(token) {

@@ -164,6 +164,40 @@ async function geminiEmbed(texts, kind) {
   return json.embeddings.map(e => e.values);
 }
 
+// ---------------- Reading a PDF (admin "สร้างเรื่องจาก PDF") ----------------
+// The whole file goes to the model, so scanned pages (no text layer) are read from the images.
+// GEMINI_DRAFT_MODEL / OPENAI_DRAFT_MODEL may name a stronger model for this; it runs a few times a term.
+async function geminiPdf(system, prompt, base64) {
+  const model = env('GEMINI_DRAFT_MODEL', geminiModel());
+  const res = await post(`${GEMINI}/models/${model}:generateContent`, geminiAuth(), {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'application/pdf', data: base64 } }, { text: prompt }] }],
+    generationConfig: { temperature: 0, maxOutputTokens: 32768 },
+  });
+  return geminiText(await res.json());
+}
+
+async function openaiPdf(system, prompt, base64, filename) {
+  const res = await post(`${OPENAI}/chat/completions`, openaiAuth(), {
+    model: env('OPENAI_DRAFT_MODEL', openaiModel()),
+    temperature: 0,
+    max_tokens: 16000,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: [
+        { type: 'file', file: { filename, file_data: `data:application/pdf;base64,${base64}` } },
+        { type: 'text', text: prompt },
+      ] },
+    ],
+  });
+  const json = await res.json();
+  return json.choices?.[0]?.message?.content || '';
+}
+
+export function readPdf(system, prompt, base64, filename = 'document.pdf') {
+  return llmProvider() === 'gemini' ? geminiPdf(system, prompt, base64) : openaiPdf(system, prompt, base64, filename);
+}
+
 // ---------------- Public API ----------------
 export function chatJSON(system, messages) {
   return llmProvider() === 'gemini' ? geminiJSON(system, messages) : openaiJSON(system, messages);

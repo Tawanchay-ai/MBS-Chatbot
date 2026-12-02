@@ -2,7 +2,7 @@
   "cleanUrls": true,
   "functions": {
     "api/chat.js": { "maxDuration": 60 },
-    "api/admin.js": { "maxDuration": 60 }
+    "api/admin.js": { "maxDuration": 120 }
   },
   "rewrites": [
     { "source": "/kiosk", "destination": "/" }

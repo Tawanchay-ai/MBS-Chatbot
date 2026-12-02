@@ -159,3 +159,16 @@ revoke all on function save_handbook_doc(bigint, text, text, text, boolean, json
 revoke all on function delete_handbook_doc(bigint) from public;
 grant execute on function save_handbook_doc(bigint, text, text, text, boolean, jsonb, timestamptz) to authenticated;
 grant execute on function delete_handbook_doc(bigint) to authenticated;
+
+-- ---------- PDF ต้นฉบับสำหรับ "สร้างเรื่องจาก PDF" ----------
+-- ที่เก็บไฟล์แบบส่วนตัว อัปโหลดและเปิดอ่านได้เฉพาะแอดมิน ไฟล์ละไม่เกิน 20 MB
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('handbook-sources', 'handbook-sources', false, 20971520, array['application/pdf'])
+on conflict (id) do update set public = false, file_size_limit = 20971520, allowed_mime_types = array['application/pdf'];
+
+drop policy if exists "admin upload handbook sources" on storage.objects;
+create policy "admin upload handbook sources" on storage.objects for insert to authenticated
+  with check (bucket_id = 'handbook-sources' and public.is_admin());
+drop policy if exists "admin read handbook sources" on storage.objects;
+create policy "admin read handbook sources" on storage.objects for select to authenticated
+  using (bucket_id = 'handbook-sources' and public.is_admin());

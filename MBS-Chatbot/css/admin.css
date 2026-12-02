@@ -226,6 +226,18 @@ table.data .empty-cell { color: var(--muted); }
 .rev-view > .muted { padding: 16px 18px; margin: 0; }
 .rev-text { margin: 0; padding: 16px 18px; white-space: pre-wrap; word-break: break-word; font: 14px/1.7 var(--font-body); overflow: auto; max-height: 62vh; }
 
+.pdf-steps { margin: 0; padding-left: 22px; display: grid; gap: 4px; }
+.pdf-steps li { color: var(--muted); }
+.pdf-steps li.active { color: var(--fg); font-weight: 600; }
+.pdf-steps li.active::after { content: " …"; }
+.pdf-steps li.done { color: var(--ok); }
+.pdf-steps li.done::after { content: " ✓"; }
+.draft-banner {
+  margin: 0; padding: 10px 12px; border-radius: var(--r-sm);
+  background: var(--accent-soft); color: var(--fg); font-size: 14px;
+  display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between;
+}
+
 /* ---------- toast ---------- */
 .toast {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
