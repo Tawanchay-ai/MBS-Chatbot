@@ -16,6 +16,7 @@
 //   revisions { id }                        → { revisions }
 //   revision  { revision_id }               → { revision }
 //   exportDocs                              → { docs }     all documents with content (backup)
+//   stats     { days }                      → { days, daily, abstained, disliked, errors }   usage page
 //   pdfUpload { name, size }                → { path, uploadUrl }  the browser PUTs the PDF to uploadUrl
 //   draftCreate { path, name, hint? }       → { draft }    queue a draft for an uploaded PDF (returns at once)
 //   draftRun    { id }                      → { draft }    AI reads the PDF; result saved in handbook_drafts (slow)
@@ -325,6 +326,32 @@ const ACTIONS = {
     const [doc] = await userRequest(token, `handbook_docs?id=eq.${id(body.id)}&select=source_pdf`);
     if (!doc?.source_pdf) throw new HttpError(404, 'not_found', 'เรื่องนี้ยังไม่ได้แนบ PDF ต้นฉบับ');
     return { url: await storageViewUrl(token, PDF_BUCKET, doc.source_pdf) };
+  },
+
+  async stats(token, body) {
+    const days = [7, 30, 90].includes(Number(body.days)) ? Number(body.days) : 30;
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    const recent = filter => userRequest(token,
+      `chat_logs?select=created_at,question,route,answer,error,feedback&created_at=gte.${encodeURIComponent(since)}&${filter}&order=created_at.desc&limit=50`);
+    const [rows, abstained, disliked, errors] = await Promise.all([
+      userRequest(token, 'rpc/admin_daily_stats', { method: 'POST', body: { p_days: days } }),
+      recent('route=eq.abstain'),
+      recent('feedback=eq.-1'),
+      recent('or=(route.eq.error,error.not.is.null)'),
+    ]);
+    // One entry per calendar day (Thai time), zeros included, oldest first, so the chart has no gaps.
+    const byDay = new Map(rows.map(r => [r.day, r]));
+    const today = new Date(Date.now() + 7 * 3_600_000);  // Asia/Bangkok, no daylight saving
+    const daily = [];
+    for (let i = days - 1; i >= 0; i--) {
+      const day = new Date(today.getTime() - i * 86_400_000).toISOString().slice(0, 10);
+      daily.push(byDay.get(day) || {
+        day, questions: 0, sessions: 0, document: 0, api: 0, hybrid: 0, chat: 0, abstain: 0, errors: 0,
+        answered: 0, cached: 0, thumbs_up: 0, thumbs_down: 0, avg_ms: null, ai_calls: 0,
+      });
+    }
+    const brief = r => ({ ...r, answer: r.answer ? String(r.answer).slice(0, 300) : null });
+    return { days, daily, abstained: abstained.map(brief), disliked: disliked.map(brief), errors: errors.map(brief) };
   },
 
   async exportDocs(token) {

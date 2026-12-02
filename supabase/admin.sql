@@ -233,3 +233,45 @@ as $$
     and not exists (select 1 from public.handbook_drafts r where r.pdf_path = o.name)
   limit 100;
 $$;
+
+-- ---------- สถิติการใช้งาน (หน้า /admin → สถิติการใช้งาน) ----------
+-- แอดมินอ่าน chat_logs ได้ (คนทั่วไปยังอ่านไม่ได้เหมือนเดิม)
+drop policy if exists "admin read" on chat_logs;
+create policy "admin read" on chat_logs for select to authenticated using (is_admin());
+
+-- สรุปรายวันตามเวลาไทย ย้อนหลัง p_days วัน
+-- ai_calls = จำนวนครั้งที่เรียกโมเดลตอบโดยประมาณ (ใช้เทียบกับโควตา RPD ของ Gemini):
+--   ตอบจากคู่มือ/ตาราง = 2 ครั้ง (Router + ตอบ), งดตอบหรือขัดข้อง = 1 ครั้ง, ทักทายหรือตอบจาก cache = 0
+create or replace function admin_daily_stats(p_days int default 30)
+returns table (
+  day date, questions int, sessions int, document int, api int, hybrid int, chat int, abstain int, errors int,
+  answered int, cached int, thumbs_up int, thumbs_down int, avg_ms int, ai_calls int
+)
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  select
+    (created_at at time zone 'Asia/Bangkok')::date,
+    count(*)::int,
+    count(distinct session_id)::int,
+    count(*) filter (where route = 'document')::int,
+    count(*) filter (where route = 'api')::int,
+    count(*) filter (where route = 'hybrid')::int,
+    count(*) filter (where route = 'chat')::int,
+    count(*) filter (where route = 'abstain')::int,
+    count(*) filter (where route = 'error' or error is not null)::int,
+    count(*) filter (where gate_pass)::int,
+    count(*) filter (where cached)::int,
+    count(*) filter (where feedback = 1)::int,
+    count(*) filter (where feedback = -1)::int,
+    round(avg(latency_ms) filter (where not cached and route <> 'chat'))::int,
+    sum(case when cached or route = 'chat' then 0 when route in ('abstain', 'error') then 1 else 2 end)::int
+  from chat_logs
+  where created_at >= (date_trunc('day', now() at time zone 'Asia/Bangkok') - make_interval(days => greatest(least(p_days, 366), 1) - 1)) at time zone 'Asia/Bangkok'
+  group by 1
+  order by 1;
+$$;
+revoke all on function admin_daily_stats(int) from public;
+grant execute on function admin_daily_stats(int) to authenticated;

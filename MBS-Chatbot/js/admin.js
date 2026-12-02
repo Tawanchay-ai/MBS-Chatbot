@@ -166,6 +166,8 @@ async function start() {
 function renderNav() {
   const nav = $('#nav');
   nav.replaceChildren(
+    el('h2', { text: 'ภาพรวม' }),
+    el('a', { href: '#/stats', 'data-key': 'stats' }, el('span', { text: 'สถิติการใช้งาน' })),
     el('h2', { text: 'คู่มือการเรียน' }),
     el('a', { href: '#/handbook', 'data-key': 'handbook' }, el('span', { text: 'แก้คู่มือ' })),
     el('h2', { text: 'ตารางข้อมูล' }),
@@ -196,12 +198,13 @@ function route() {
   renderId++;
   lastHash = location.hash;
   const [, kind, arg] = (location.hash || '').split('/');
-  const key = kind === 'table' && schema.tables[arg] ? arg : 'handbook';
+  const key = kind === 'table' && schema.tables[arg] ? arg : kind === 'stats' ? 'stats' : 'handbook';
   for (const a of document.querySelectorAll('#nav a')) {
     if (a.dataset.key === key) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
   if (key === 'handbook') renderHandbook(arg ? decodeURIComponent(arg) : null);
+  else if (key === 'stats') renderStats(Number(arg) || 30);
   else renderTable(key);
 }
 
@@ -322,6 +325,161 @@ async function removeRow(name, row) {
   } catch (err) {
     toast(err.message, 'error');
   }
+}
+
+// ---------------- usage statistics ----------------
+const ROUTE_NAMES = [
+  ['document', 'ตอบจากคู่มือ'], ['api', 'ตอบจากตาราง'], ['hybrid', 'คู่มือ + ตาราง'],
+  ['chat', 'ทักทาย'], ['abstain', 'งดตอบ'], ['errors', 'ระบบขัดข้อง'],
+];
+const fmt = n => Number(n || 0).toLocaleString('th-TH');
+const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '–');
+const shortDate = iso => { const [, m, d] = iso.split('-').map(Number); return `${d} ${TH_MONTHS[m - 1]}`; };
+let statsTab = 'abstained';
+
+async function renderStats(days) {
+  const mine = ++renderId;
+  const content = $('#content');
+  content.replaceChildren(el('p', { class: 'loading', text: 'กำลังโหลดสถิติ…' }));
+  let data;
+  try {
+    data = await call('stats', { days });
+  } catch (err) {
+    if (mine === renderId) content.replaceChildren(el('p', { class: 'form-error', text: err.message }));
+    return;
+  }
+  if (mine !== renderId) return;
+  const d = data.daily;
+  const sum = k => d.reduce((n, r) => n + (r[k] || 0), 0);
+  const total = sum('questions');
+  const asked = total - sum('chat');  // greetings are not questions that need an answer
+  const today = d[d.length - 1];
+  const peak = d.reduce((a, r) => (r.questions > a.questions ? r : a), d[0]);
+
+  const tile = (label, value, note, extra = '') => el('div', { class: `card tile ${extra}` },
+    el('div', { class: 'tile-label', text: label }), el('div', { class: 'tile-value', text: value }),
+    note ? el('div', { class: 'tile-note', text: note }) : null);
+
+  content.replaceChildren(
+    el('div', { class: 'page-head' },
+      el('div', {}, el('h1', { text: 'สถิติการใช้งาน' }),
+        el('p', { text: 'นับจากบันทึกการถามตอบของแชตบอต ตามวันเวลาไทย ไม่เก็บชื่อหรือข้อมูลส่วนตัวของผู้ถาม' })),
+      el('div', { class: 'seg', role: 'group', 'aria-label': 'ช่วงเวลา' },
+        ...[7, 30, 90].map(n => el('a', { class: 'btn small', href: `#/stats/${n}`, 'aria-current': n === data.days ? 'true' : null, text: `${n} วัน` })))),
+    el('div', { class: 'tiles' },
+      tile(`คำถามใน ${data.days} วัน`, fmt(total), `สูงสุด ${fmt(peak.questions)} คำถาม (${shortDate(peak.day)})`),
+      tile('วันนี้', fmt(today.questions), `เรียก AI ประมาณ ${fmt(today.ai_calls)} ครั้ง`),
+      tile('ตอบได้', pct(sum('answered'), asked), `${fmt(sum('answered'))} จาก ${fmt(asked)} คำถาม (ไม่นับคำทักทาย)`),
+      tile('ผู้ใช้กดว่า', `👍 ${fmt(sum('thumbs_up'))} · 👎 ${fmt(sum('thumbs_down'))}`, 'ตอบตรง · ตอบไม่ตรง'),
+      tile('ระบบขัดข้อง', fmt(sum('errors')), sum('errors') ? 'ดูรายการด้านล่าง' : 'ไม่มี', sum('errors') ? 'warn' : '')),
+    el('p', { class: 'quota-note', text: `จำนวนครั้งที่เรียก AI เป็นค่าประมาณ (ตอบ 1 คำถาม ≈ 2 ครั้ง) ใช้เทียบกับโควตาต่อวัน (RPD) ของ Gemini ที่ aistudio.google.com ซึ่งรีเซ็ตทุกวันเวลา 15:00 น.` }),
+    el('section', { class: 'card chart-card', 'aria-label': 'จำนวนคำถามรายวัน' },
+      el('h2', { text: 'จำนวนคำถามรายวัน' }), barChart(d), dailyTable(d)),
+    el('section', { class: 'card chart-card' }, el('h2', { text: `แหล่งที่บอตใช้ตอบ (${data.days} วัน)` }), routeBars(d, total)),
+    logLists(data),
+  );
+}
+
+// Single series → one hue, no legend; every bar has a hover/focus tooltip; a table view sits under it.
+function barChart(d) {
+  const W = 720, H = 220, L = 34, R = 8, T = 10, B = 26;
+  const max = Math.max(4, ...d.map(r => r.questions));
+  const step = max <= 10 ? 2 : max <= 40 ? 10 : max <= 100 ? 20 : Math.ceil(max / 5 / 50) * 50;
+  const top = Math.ceil(max / step) * step;
+  const y = v => T + (H - T - B) * (1 - v / top);
+  const colW = (W - L - R) / d.length;
+  const barW = Math.max(2, Math.min(28, colW - 2));  // 2px surface gap between bars
+  const ns = 'http://www.w3.org/2000/svg';
+  const svgEl = (tag, attrs = {}, text) => {
+    const n = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'bars', role: 'img', 'aria-label': 'กราฟแท่งจำนวนคำถามรายวัน ดูตัวเลขได้ในตารางด้านล่าง' });
+  for (let v = 0; v <= top; v += step) {
+    svg.append(svgEl('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v ? 'grid' : 'axis' }));
+    svg.append(svgEl('text', { x: L - 6, y: y(v) + 4, class: 'tick', 'text-anchor': 'end' }, fmt(v)));
+  }
+  const every = Math.ceil(d.length / 8);
+  const tip = el('div', { class: 'chart-tip', hidden: true, role: 'status' });
+  const show = (r, x) => {
+    tip.replaceChildren(el('b', { text: shortDate(r.day) }),
+      el('div', { text: `${fmt(r.questions)} คำถาม · ${fmt(r.sessions)} ผู้ใช้` }),
+      el('div', { text: `ตอบได้ ${fmt(r.answered)} · งดตอบ ${fmt(r.abstain)} · ทักทาย ${fmt(r.chat)}` }),
+      el('div', { text: `เรียก AI ≈ ${fmt(r.ai_calls)} ครั้ง${r.avg_ms ? ` · ตอบเฉลี่ย ${(r.avg_ms / 1000).toFixed(1)} วิ` : ''}` }));
+    tip.style.left = `${(x / W) * 100}%`;
+    tip.hidden = false;
+  };
+  d.forEach((r, i) => {
+    const cx = L + colW * i + colW / 2;
+    const g = svgEl('g', { class: 'col', tabindex: '0', 'aria-label': `${shortDate(r.day)} ${r.questions} คำถาม` });
+    g.append(svgEl('rect', { x: L + colW * i, y: T, width: colW, height: H - T - B, class: 'hit' }));
+    if (r.questions) {
+      const h = H - B - y(r.questions);
+      const rr = Math.min(4, barW / 2, h);
+      // rounded top only, flat on the baseline
+      g.append(svgEl('path', {
+        class: 'bar',
+        d: `M${cx - barW / 2},${H - B} V${y(r.questions) + rr} Q${cx - barW / 2},${y(r.questions)} ${cx - barW / 2 + rr},${y(r.questions)} H${cx + barW / 2 - rr} Q${cx + barW / 2},${y(r.questions)} ${cx + barW / 2},${y(r.questions) + rr} V${H - B} Z`,
+      }));
+    }
+    // x labels are counted back from today, so the last two never crowd
+    if ((d.length - 1 - i) % every === 0) svg.append(svgEl('text', { x: cx, y: H - 8, class: 'tick', 'text-anchor': 'middle' }, shortDate(r.day)));
+    for (const ev of ['mouseenter', 'focus']) g.addEventListener(ev, () => show(r, cx));
+    for (const ev of ['mouseleave', 'blur']) g.addEventListener(ev, () => { tip.hidden = true; });
+    svg.append(g);
+  });
+  return el('div', { class: 'chart-wrap' }, svg, tip);
+}
+
+function dailyTable(d) {
+  return el('details', { class: 'table-view' }, el('summary', { text: 'ดูเป็นตาราง' }),
+    el('div', { class: 'table-wrap' }, el('table', { class: 'data' },
+      el('thead', {}, el('tr', {}, ...['วันที่', 'คำถาม', 'ผู้ใช้', 'ตอบได้', 'งดตอบ', 'ทักทาย', 'ขัดข้อง', '👍', '👎', 'เรียก AI ≈'].map(h => el('th', { text: h })))),
+      el('tbody', {}, ...[...d].reverse().filter(r => r.questions).map(r => el('tr', {},
+        el('td', { text: thaiDate(r.day) }),
+        ...['questions', 'sessions', 'answered', 'abstain', 'chat', 'errors', 'thumbs_up', 'thumbs_down', 'ai_calls'].map(k => el('td', { class: 'num', text: fmt(r[k]) }))))))));
+}
+
+// Share of answers by source: one hue (magnitude), labels and numbers in text color.
+function routeBars(d, total) {
+  const rows = ROUTE_NAMES.map(([k, name]) => [name, d.reduce((n, r) => n + (r[k] || 0), 0)]).filter(([, n]) => n);
+  if (!rows.length) return el('p', { class: 'empty', text: 'ยังไม่มีคำถามในช่วงนี้' });
+  const max = Math.max(...rows.map(([, n]) => n));
+  return el('ul', { class: 'hbars' }, ...rows.map(([name, n]) => el('li', {},
+    el('span', { class: 'hb-name', text: name }),
+    el('span', { class: 'hb-track' }, el('span', { class: 'hb-fill', style: `width:${Math.max(1, (100 * n) / max)}%` })),
+    el('span', { class: 'hb-num', text: `${fmt(n)} (${pct(n, total)})` }))));
+}
+
+function logLists(data) {
+  const tabs = [
+    ['abstained', `บอตงดตอบ (${data.abstained.length})`, 'คำถามที่บอตไม่มีข้อมูลตอบ ถ้าเป็นเรื่องที่ควรตอบได้ ให้เพิ่มหรือแก้คู่มือ'],
+    ['disliked', `ผู้ใช้กดว่าไม่ตรง (${data.disliked.length})`, 'คำตอบที่ผู้ใช้กด 👎 ตรวจว่าคู่มือผิด ขาด หรือบอตเข้าใจคำถามผิด'],
+    ['errors', `ระบบขัดข้อง (${data.errors.length})`, 'ส่วนใหญ่เกิดจากโควตา AI หมดหรือผู้ให้บริการไม่ว่าง'],
+  ];
+  const box = el('section', { class: 'card logs' });
+  const draw = () => {
+    const [, , help] = tabs.find(([k]) => k === statsTab);
+    const rows = data[statsTab];
+    box.replaceChildren(
+      el('div', { class: 'seg', role: 'tablist' }, ...tabs.map(([k, label]) => el('button', {
+        class: 'btn small', type: 'button', role: 'tab', 'aria-selected': String(k === statsTab), text: label,
+        onclick: () => { statsTab = k; draw(); },
+      }))),
+      el('p', { class: 'muted', text: `${help} (ล่าสุด 50 รายการในช่วงที่เลือก)` }),
+      rows.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'data' },
+        el('thead', {}, el('tr', {}, el('th', { text: 'เวลา' }), el('th', { text: 'คำถาม' }), el('th', { text: statsTab === 'errors' ? 'สาเหตุ' : 'คำตอบของบอต' }))),
+        el('tbody', {}, ...rows.map(r => el('tr', { class: 'static' },
+          el('td', { class: 'num', text: thaiDateTime(r.created_at) }),
+          el('td', { text: r.question }),
+          el('td', { class: 'answer-cell', text: (statsTab === 'errors' ? r.error : r.answer) || '–' }))))))
+        : el('p', { class: 'empty', text: 'ไม่มีรายการในช่วงนี้' }),
+    );
+  };
+  draw();
+  return box;
 }
 
 // ---------------- handbook ----------------
