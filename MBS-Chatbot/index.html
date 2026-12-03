@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>MBS ChatBot</title>
-  <meta name="description" content="MBS ChatBot ถามเรื่องเรียนได้ ตอบพร้อมแหล่งอ้างอิง (โครงงานนักศึกษา)">
+  <meta name="description" content="MBS ChatBot ถามเรื่องเรียนได้ทุกเรื่อง">
   <meta name="theme-color" content="#022869" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0C1A36" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="/assets/mbs-logo.png" type="image/png">
@@ -21,10 +21,9 @@
         <img class="logo" src="/assets/mbs-logo.png" width="44" height="44" alt="ตราคณะการบัญชีและการจัดการ มหาวิทยาลัยมหาสารคาม">
         <div>
           <h1 id="appName">MBS ChatBot</h1>
-          <p id="tagline">ถามเรื่องเรียนได้ ตอบพร้อมแหล่งอ้างอิง</p>
+          <p id="tagline">ถามเรื่องเรียนได้ทุกเรื่อง</p>
         </div>
       </div>
-      <span class="notice" id="notice">โครงงานนักศึกษา · ไม่ใช่ระบบทางการ</span>
       <div class="top-actions">
         <button class="btn kiosk-only" id="fullscreen" type="button" aria-label="เต็มจอ">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
@@ -68,8 +67,10 @@
 
       <section class="pane chat" aria-label="แชท">
         <div class="chat-scroll" id="chat" role="log" aria-label="บทสนทนา"></div>
-        <div class="suggest-row" id="suggestRow" aria-label="ตัวอย่างคำถาม"></div>
         <div class="composer">
+          <button class="to-bottom" id="toBottom" type="button" aria-label="เลื่อนลงไปข้อความล่าสุด" hidden>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+          </button>
           <form id="form">
             <textarea id="q" rows="1" placeholder="พิมพ์คำถาม เช่น ถ้าตารางสอบซ้อนกันต้องทำอย่างไร" aria-label="พิมพ์คำถาม"></textarea>
             <button class="send" id="send" type="submit" aria-label="ส่งคำถาม" disabled>
