@@ -1,6 +1,6 @@
 // Data layer. The UI only calls MbsAPI.ask().
 //
-// ask(question, { preset, history, onPlan, onStep, onMeta, onDelta }) resolves to an answer:
+// ask(question, { preset, history, signal, onPlan, onStep, onMeta, onDelta }) resolves to an answer:
 // {
 //   route: 'document' | 'api' | 'hybrid' | 'abstain',
 //   backends: ['document', 'calendar', ...],
@@ -28,13 +28,14 @@
     return answer.route === 'api' ? D.STEPS.api(answer.backends[0]) : D.STEPS[answer.route]();
   }
 
-  async function askMock(text, { preset, onPlan, onStep }) {
+  async function askMock(text, { preset, onPlan, onStep, signal }) {
     const answer = pickMock(text, preset);
     const steps = stepsFor(answer);
     onPlan(steps);
     for (let i = 0; i < steps.length; i++) {
       onStep(i);
       await wait(cfg.mockStepMs);
+      if (signal && signal.aborted) throw new DOMException('stopped', 'AbortError');
     }
     return answer;
   }
@@ -55,7 +56,7 @@
     : `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
   let SESSION_ID = newId();
 
-  async function askLive(text, { history = [], onPlan, onStep, onMeta, onDelta }) {
+  async function askLive(text, { history = [], onPlan, onStep, onMeta, onDelta, signal }) {
     const steps = [];
     let meta = { route: 'abstain', backends: [], evidence: [], gate: { pass: false, text: '' } };
     let answer = '';
@@ -65,6 +66,7 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question: text, history, session_id: SESSION_ID }),
+      signal, // the stop button aborts the request and the stream
     });
     if (res.status === 429) throw new Error('busy');
     if (!res.ok || !res.body) throw new Error('server');

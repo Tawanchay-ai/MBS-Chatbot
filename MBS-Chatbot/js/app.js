@@ -12,6 +12,7 @@
 
   let messages = [];
   let busy = false;
+  let controller = null; // aborts the answer being written (stop button)
   let uid = 0;
   let chatId = null; // id of the saved chat on screen; null until its first question is answered
 
@@ -175,7 +176,7 @@
   function evidenceHTML(a) {
     const gate = `<div class="gate ${a.gate.pass ? 'pass' : 'fail'}"><span><b>${a.gate.pass ? 'ตรวจแหล่งที่มาแล้ว' : 'ไม่พบแหล่งที่มา'}</b> · ${esc(a.gate.text)}</span></div>`;
     const cards = (a.evidence || []).map((e, i) => `
-      <article class="ev-card" data-ref="${esc(e.ref || `E${i + 1}`)}">
+      <article class="ev-card${e.kind === 'doc' ? ' is-doc' : ''}" data-ref="${esc(e.ref || `E${i + 1}`)}">
         <div class="ev-top">
           <span class="ev-num">${(e.ref || `E${i + 1}`).replace('E', '')}</span>
           <span class="ev-kind ${e.kind === 'doc' ? 'doc' : 'api'}">${e.kind === 'doc' ? 'คู่มือ' : 'ฐานข้อมูล'}</span>
@@ -216,9 +217,39 @@
     check: '<path d="M20 6 9 17l-5-5"/>',
     trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
     up: '<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>',
+    book: '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+    calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/>',
+    cap: '<path d="M21.42 10.92a1 1 0 0 0-.02-1.84L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.83l8.57 3.91a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>',
+    clipboard: '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
+    wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+    briefcase: '<path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/>',
+    retry: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
     down: '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>',
   };
-  const icon = name => `<svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
+  const icon = (name, size = 16) => `<svg class="icon" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
+
+  // Topic cards on the welcome screen. Tapping one asks its example question.
+  const TOPICS = [
+    { icon: 'book', title: 'หลักสูตรและรายวิชา', q: 'คณะมีสาขาอะไรบ้าง' },
+    { icon: 'calendar', title: 'ปฏิทินการศึกษา', q: 'ภาคเรียนที่ 2 เปิดเรียนวันไหน' },
+    { icon: 'cap', title: 'รับสมัคร TCAS', q: 'TCAS รอบ 1 Portfolio สอบสัมภาษณ์วันไหน' },
+    { icon: 'clipboard', title: 'ลงทะเบียนและสอบ', q: 'ถ้าตารางสอบซ้อนกันต้องทำอย่างไร' },
+    { icon: 'wallet', title: 'ค่าเทอมและทุน', q: 'ค่าเทอมเท่าไร กู้ กยศ. ได้ไหม' },
+    { icon: 'briefcase', title: 'ฝึกงานและสหกิจ', q: 'สหกิจศึกษาต้องมีคุณสมบัติอะไรบ้าง' },
+  ];
+  const heroHTML = () => `
+    <div class="hero">
+      <img class="hero-logo" src="/assets/mbs-logo.png" width="72" height="72" alt="">
+      <h2>สวัสดีครับ ถามเรื่องเรียนได้เลย</h2>
+      <p class="hero-sub">${KIOSK ? 'แตะหัวข้อด้านล่าง หรือพิมพ์คำถามในช่องด้านล่างสุด' : 'เลือกหัวข้อเพื่อเริ่ม หรือพิมพ์คำถามของคุณเอง'} ทุกคำตอบบอกที่มาของข้อมูล</p>
+      <div class="topics">
+        ${TOPICS.map(t => `<button class="topic" type="button" data-fq="${esc(t.q)}">
+          <span class="topic-icon" aria-hidden="true">${icon(t.icon, 20)}</span>
+          <span class="topic-text"><span class="topic-title">${t.title}</span><span class="topic-q">${esc(t.q)}</span></span>
+        </button>`).join('')}
+      </div>
+      <p class="hero-note">ถ้าเรื่องที่ถามไม่มีในระบบ แชตบอตจะบอกตรง ๆ ว่าไม่พบ แทนการเดาคำตอบ</p>
+    </div>`;
 
   function botHTML(m) {
     const a = m.data;
@@ -228,7 +259,7 @@
     const label = t => `<span class="btn-label">${t}</span>`;
     return `
       <div class="answer">
-        <div class="meta-row">${chipsHTML(a)}${m.sample ? '<span class="sample-tag">ตัวอย่างข้อความ</span>' : ''}</div>
+        <div class="meta-row">${chipsHTML(a)}${m.sample ? '<span class="sample-tag">ตัวอย่างข้อความ</span>' : ''}${m.stopped ? '<span class="stopped-tag">หยุดก่อนตอบจบ</span>' : ''}</div>
         ${bodyHTML(a)}
         ${followHTML(a)}
       </div>
@@ -256,17 +287,19 @@
             : '<p>ทุกคำตอบบอกที่มาของข้อมูล ถ้าเรื่องที่ถามไม่มีในระบบ จะบอกตรง ๆ ว่าไม่พบ</p>'}
         </div></div></div>`;
       case 'pending': {
-        // One plain status line instead of the step list: "thinking" first, "almost done" from step 3 on.
+        // Typing dots, the step in progress ("ค้นคู่มือการเรียน…") and a thin bar of the steps so far.
         const secs = ((performance.now() - m.start) / 1000).toFixed(1);
-        const status = m.at >= 2 ? 'ใกล้เสร็จแล้ว…' : 'กำลังคิด…';
+        const status = m.steps[m.at] ? `${m.steps[m.at]}…` : 'กำลังอ่านคำถาม…';
+        const bar = m.steps.map((_, i) => `<span class="${i < m.at ? 'done' : i === m.at ? 'now' : ''}"></span>`).join('');
         return `<div class="msg bot">${AVATAR}<div class="bubble"><div class="progress">
-          <div class="progress-head"><span class="spinner" aria-hidden="true"></span><strong>${status}</strong><span data-elapsed>${secs} วินาที</span></div>
+          <div class="progress-head"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><strong>${status}</strong><span data-elapsed>${secs} วินาที</span></div>
+          ${bar ? `<div class="steps" aria-hidden="true">${bar}</div>` : ''}
         </div></div></div>`;
       }
       case 'error':
         return `<div class="msg bot">${AVATAR}<div class="bubble"><div class="answer error">
           <p>${esc(m.text)}</p>
-          <button class="retry-btn" type="button" data-retry="${m.id}">ส่งอีกครั้ง</button>
+          <button class="retry-btn" type="button" data-retry="${m.id}">${icon('retry')}ส่งอีกครั้ง</button>
         </div></div></div>`;
       case 'streaming':
         return `<div class="msg bot">${AVATAR}<div class="bubble"><div class="answer">
@@ -278,8 +311,11 @@
   }
 
   function render() {
-    chat.innerHTML = messages.map(messageHTML).join('');
-    chat.scrollTop = chat.scrollHeight;
+    // Before the first question: the welcome screen with topic cards. After it the greeting is not repeated.
+    const fresh = messages.length === 1 && messages[0].role === 'welcome';
+    document.body.classList.toggle('has-hero', fresh);
+    chat.innerHTML = fresh ? heroHTML() : messages.filter(m => m.role !== 'welcome').map(messageHTML).join('');
+    chat.scrollTop = fresh ? 0 : chat.scrollHeight;
   }
 
   // ---------- Asking ----------
@@ -303,6 +339,7 @@
     text = text.trim();
     if (busy || !text || text.length > MAX) return;
     busy = true;
+    controller = new AbortController();
     updateSend();
 
     const history = recentHistory();
@@ -334,6 +371,7 @@
       const answer = await api.ask(text, {
         preset,
         history,
+        signal: controller.signal,
         onPlan: steps => { pending.steps = steps; render(); },
         onStep: i => { pending.at = i; render(); },
         onMeta: m => { meta = m; },
@@ -349,6 +387,14 @@
         : plainText(answer);
       announce(`คำตอบ: ${spoken.replace(/\s+/g, ' ').trim()}`);
     } catch (err) {
+      if (controller.signal.aborted) {
+        // Stopped by the user: keep whatever was written so far, or drop the question if nothing was.
+        next = streamMsg && answerText(streamMsg.data).trim()
+          ? { id: pending.id, role: 'bot', question: text, data: { ...streamMsg.data, evidence: streamMsg.data.evidence || [], gate: streamMsg.data.gate || { pass: false, text: '' } },
+            secs: (performance.now() - pending.start) / 1000, stopped: true, inlineOpen: false }
+          : null;
+        announce('หยุดคำตอบแล้ว');
+      } else {
       const busyErr = err && err.message === 'busy';
       next = {
         id: pending.id, role: 'error', question: text, preset,
@@ -357,15 +403,23 @@
           : `ระบบตอบไม่ได้ในตอนนี้ กดส่งอีกครั้งได้เลย${KIOSK ? ' ถ้ายังไม่ได้ แจ้งเจ้าหน้าที่ที่บูธ' : ''}`,
       };
       announce(next.text);
+      }
     } finally {
       clearInterval(tick);
     }
     const current = streamMsg || pending;
-    messages.splice(messages.indexOf(current), 1, next);
+    if (next) {
+      messages.splice(messages.indexOf(current), 1, next);
+    } else {
+      // Nothing was written: remove the question too and put it back in the box to edit.
+      messages.splice(messages.indexOf(current) - 1, 2);
+      if (!input.value) { input.value = text; autosize(); }
+    }
+    controller = null;
     busy = false;
     updateSend();
     render();
-    if (next.role === 'bot') saveChat();
+    if (next && next.role === 'bot') saveChat();
   }
 
   // Removes a failed question and its error, then asks it again.
@@ -513,25 +567,37 @@
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
   phone.addEventListener('change', () => closeDrawer(false));
 
+  // A short placeholder on phones, so it fits on one line of the box.
+  const setPlaceholder = () => {
+    input.placeholder = phone.matches ? 'พิมพ์คำถามเรื่องเรียน…' : 'พิมพ์คำถาม เช่น ถ้าตารางสอบซ้อนกันต้องทำอย่างไร';
+  };
+  setPlaceholder();
+  phone.addEventListener('change', setPlaceholder);
+
   function updateSend() {
     const len = input.value.length;
     count.textContent = `${len}/${MAX}`;
     count.classList.toggle('over', len > MAX);
-    send.disabled = busy || !input.value.trim() || len > MAX;
+    // While an answer is being written the send button becomes a stop button.
+    send.classList.toggle('stop', busy);
+    send.setAttribute('aria-label', busy ? 'หยุดคำตอบ' : 'ส่งคำถาม');
+    send.disabled = busy ? false : (!input.value.trim() || len > MAX);
   }
   function autosize() {
     input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 140) + 'px';
+    input.style.height = Math.min(input.scrollHeight, 160) + 'px';
   }
   input.addEventListener('input', () => { updateSend(); autosize(); });
   input.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    // Thai/other IME: Enter that confirms a composed word must not send (keyCode 229 covers older Safari).
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
-      $('form').requestSubmit();
+      if (!busy) $('form').requestSubmit(); // Enter never stops an answer; only the stop button does
     }
   });
   $('form').addEventListener('submit', e => {
     e.preventDefault();
+    if (busy) { if (controller) controller.abort(); return; }
     if (send.disabled) return;
     const text = input.value;
     input.value = '';

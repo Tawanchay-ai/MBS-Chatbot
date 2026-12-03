@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>MBS ChatBot</title>
   <meta name="description" content="MBS ChatBot ถามเรื่องเรียนได้ ตอบพร้อมแหล่งอ้างอิง (โครงงานนักศึกษา)">
-  <meta name="theme-color" content="#1565C0" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0D131B" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#022869" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0C1A36" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="/assets/mbs-logo.png" type="image/png">
   <link rel="apple-touch-icon" href="/assets/mbs-logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -26,17 +26,17 @@
       </div>
       <span class="notice" id="notice">โครงงานนักศึกษา · ไม่ใช่ระบบทางการ</span>
       <div class="top-actions">
-        <button class="btn kiosk-only" id="fullscreen" type="button">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
-          เต็มจอ
+        <button class="btn kiosk-only" id="fullscreen" type="button" aria-label="เต็มจอ">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          <span class="btn-text">เต็มจอ</span>
         </button>
-        <button class="btn history-btn" id="historyBtn" type="button" aria-controls="sidePane" aria-expanded="false">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
-          ประวัติ
+        <button class="btn history-btn" id="historyBtn" type="button" aria-controls="sidePane" aria-expanded="false" aria-label="ประวัติแชท">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+          <span class="btn-text">ประวัติ</span>
         </button>
-        <button class="btn" id="newChat" type="button">
-          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          แชทใหม่
+        <button class="btn primary" id="newChat" type="button" aria-label="แชทใหม่">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.38 3.62a1 1 0 0 1 3 3L7.37 18.64a2 2 0 0 1-.86.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.86z"/></svg>
+          <span class="btn-text">แชทใหม่</span>
         </button>
       </div>
     </header>
@@ -73,7 +73,8 @@
           <form id="form">
             <textarea id="q" rows="1" placeholder="พิมพ์คำถาม เช่น ถ้าตารางสอบซ้อนกันต้องทำอย่างไร" aria-label="พิมพ์คำถาม"></textarea>
             <button class="send" id="send" type="submit" aria-label="ส่งคำถาม" disabled>
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9h11M9.5 4.5 14 9l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <svg class="i-send" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+              <svg class="i-stop" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg>
             </button>
           </form>
           <div class="composer-foot">
