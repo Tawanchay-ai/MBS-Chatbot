@@ -158,7 +158,7 @@
   // Plain Thai names for where an answer came from (shown to users instead of technical names).
   const SOURCE_LABEL = {
     document: 'คู่มือการเรียน', calendar: 'ปฏิทินการศึกษา', program: 'หลักสูตร', admission: 'การรับสมัคร', course: 'รายวิชา', tcas: 'กำหนดการรับสมัคร',
-    internship: 'ฝึกงาน', advisor: 'อาจารย์ที่ปรึกษา', contact: 'ช่องทางติดต่อ',
+    internship: 'ฝึกงาน', advisor: 'ข้อมูลอาจารย์', contact: 'ช่องทางติดต่อ',
   };
   const chipsHTML = a => `<span class="route ${a.route}">${D.ROUTE_LABEL[a.route] || a.route}</span>` +
     (a.backends || []).filter(b => SOURCE_LABEL[b]).map(b => `<span class="backend">${SOURCE_LABEL[b]}</span>`).join('');

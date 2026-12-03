@@ -41,7 +41,20 @@ export const BACKENDS = {
     list: 'id,academic_year,round_name,quota,activity,start_date,end_date,note',
   },
   internship: { table: 'internships', filters: { type: 'ilike' }, order: 'type.asc' },
-  advisor: { table: 'advisors', filters: { major_name: 'ilike', year_level: 'eq' }, order: 'year_level.asc' },
+  // Lecturers: year advisors and, per programme, the lecturers responsible for it (role tells them apart).
+  advisor: {
+    table: 'advisors',
+    filters: {
+      role: 'ilike',
+      major_name: { any: ['major_name', 'program_name_en'] },
+      degree_level: 'eq',
+      year_level: 'eq',
+      advisor_name: 'ilike',
+    },
+    order: 'role.asc,degree_level.desc,id.asc',
+    listWhen: ['role', 'degree_level'],
+    list: 'id,role,degree_level,major_name,year_level,advisor_name',
+  },
   contact: { table: 'contacts', filters: { unit: 'ilike' }, order: 'unit.asc' },
 };
 
