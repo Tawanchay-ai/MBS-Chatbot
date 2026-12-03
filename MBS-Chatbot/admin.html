@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#022869">
   <title>หลังบ้าน MBS ChatBot</title>
   <link rel="icon" href="/assets/mbs-logo.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -34,7 +35,7 @@
         <span>หลังบ้าน <b>MBS ChatBot</b></span>
       </a>
       <div class="top-right">
-        <a class="btn ghost" href="/" target="_blank" rel="noopener">เปิดแชตบอต ↗</a>
+        <a class="btn ghost" href="/" target="_blank" rel="noopener">เปิดแชตบอต <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>
         <span class="who" id="who"></span>
         <button class="btn ghost" id="logoutBtn" type="button">ออกจากระบบ</button>
       </div>
@@ -50,7 +51,7 @@
     <form method="dialog" id="rowForm">
       <header class="dialog-head">
         <h2 id="rowDialogTitle">แก้ไข</h2>
-        <button class="icon-btn" type="button" data-close aria-label="ปิด">✕</button>
+        <button class="icon-btn" type="button" data-close aria-label="ปิด"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
       </header>
       <div class="dialog-body" id="rowFields"></div>
       <p class="form-error" id="rowError" role="alert" hidden></p>
@@ -65,7 +66,7 @@
   <dialog class="dialog wide" id="historyDialog">
     <div class="dialog-head">
       <h2>ประวัติการแก้ไข</h2>
-      <button class="icon-btn" type="button" data-close aria-label="ปิด">✕</button>
+      <button class="icon-btn" type="button" data-close aria-label="ปิด"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <div class="history-grid">
       <ul class="rev-list" id="revList"></ul>
@@ -83,7 +84,7 @@
   <dialog class="dialog" id="pdfDialog">
     <div class="dialog-head">
       <h2>สร้างเรื่องจาก PDF</h2>
-      <button class="icon-btn" type="button" id="pdfClose" aria-label="ปิด">✕</button>
+      <button class="icon-btn" type="button" id="pdfClose" aria-label="ปิด"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <div class="dialog-body">
       <p class="muted">AI อ่านไฟล์ (รวมไฟล์สแกน) ในเบื้องหลังแล้วร่างเป็นเรื่องในคู่มือ คุณตรวจและแก้ร่างก่อนกดบันทึก ระบบยังไม่เปลี่ยนข้อมูลใด ๆ จนกว่าจะบันทึก</p>
