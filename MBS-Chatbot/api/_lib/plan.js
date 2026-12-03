@@ -2,13 +2,44 @@
 
 const ROUTES = new Set(['document', 'api', 'hybrid', 'chat', 'abstain']);
 const CHAT_KINDS = new Set(['greet', 'thanks', 'bye', 'about']);
-const MAX_API_ROWS = 25;
+const MAX_API_ROWS = 60;
 
-// backend → table, allowed filters (column: operator), ordering
+// backend → table, allowed filters, ordering.
+// A filter is "eq", "ilike" (on the column of the same name) or { any: [columns] }: the value may appear in any of them.
+// limit: rows for a filtered question (default 5). list: columns for an unfiltered "list everything" question,
+// so long text columns don't flood the answer step.
 export const BACKENDS = {
   calendar: { table: 'academic_calendar', filters: { academic_year: 'eq', semester: 'eq', event: 'ilike' }, order: 'start_date.asc' },
-  program: { table: 'programs', filters: { major_name: 'ilike', major_code: 'eq' }, order: 'major_name.asc' },
+  program: {
+    table: 'programs',
+    filters: { major_name: { any: ['major_name', 'aliases', 'curriculum_name'] }, major_code: 'eq', degree_level: 'eq' },
+    order: 'degree_level.desc,major_name.asc',
+    listWhen: ['degree_level'],
+    list: 'id,degree_level,major_name,degree,study_period,tuition_per_semester,teaching_language',
+  },
+  course: {
+    table: 'courses',
+    filters: {
+      course_code: 'ilike',
+      course_name: { any: ['course_name_th', 'course_name_en'] },
+      major_name: { any: ['majors'] },
+      degree_level: 'eq',
+      keyword: { any: ['course_name_th', 'course_name_en', 'description_th', 'description_en'] },
+    },
+    order: 'degree_level.desc,course_code.asc',
+    limit: 8,
+    // A course list (e.g. all courses of one major) only needs codes and names.
+    listWhen: ['major_name', 'degree_level'],
+    list: 'id,degree_level,course_code,course_name_th,course_name_en,credits',
+  },
   admission: { table: 'admissions', filters: { round_name: 'ilike', academic_year: 'eq' }, order: 'open_date.asc' },
+  tcas: {
+    table: 'admission_schedule',
+    filters: { round_name: 'ilike', quota: 'ilike', activity: 'ilike', academic_year: 'eq' },
+    order: 'start_date.asc.nullslast',
+    limit: MAX_API_ROWS,
+    list: 'id,academic_year,round_name,quota,activity,start_date,end_date,note',
+  },
   internship: { table: 'internships', filters: { type: 'ilike' }, order: 'type.asc' },
   advisor: { table: 'advisors', filters: { major_name: 'ilike', year_level: 'eq' }, order: 'year_level.asc' },
   contact: { table: 'contacts', filters: { unit: 'ilike' }, order: 'unit.asc' },
@@ -57,27 +88,41 @@ export function searchTerms(docQuery) {
 }
 
 // Builds a PostgREST path. Only whitelisted tables and columns can appear.
-// textFilters: false drops the "ilike" filters (used as a retry when wording doesn't match the data).
+// textFilters: false drops the text filters (used as a retry when wording doesn't match the data).
 export function buildApiPath(apiBackend, apiFilters, { textFilters = true } = {}) {
   const spec = BACKENDS[apiBackend];
   if (!spec) return null;
   const parts = [];
-  for (const [column, op] of Object.entries(spec.filters)) {
-    if (!textFilters && op === 'ilike') continue;
-    const raw = apiFilters?.[column];
+  const anyGroups = [];
+  const used = [];
+  for (const [key, op] of Object.entries(spec.filters)) {
+    if (!textFilters && op !== 'eq') continue;
+    const raw = apiFilters?.[key];
     if (raw === undefined || raw === null || String(raw).trim() === '') continue;
     const value = String(raw).trim().slice(0, 60);
+    used.push(key);
     if (op === 'eq') {
-      parts.push(`${column}=eq.${encodeURIComponent(value)}`);
+      parts.push(`${key}=eq.${encodeURIComponent(value)}`);
+      continue;
+    }
+    let cleaned = value.replace(/[*,()"\\]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (key === 'course_code') cleaned = cleaned.replace(/\s+/g, '');   // "0900 102" is stored as "0900102"
+    if (!cleaned) continue;
+    if (op === 'ilike') {
+      parts.push(`${key}=ilike.*${encodeURIComponent(cleaned)}*`);
     } else {
-      const cleaned = value.replace(/[*,()]/g, ' ').trim();
-      parts.push(`${column}=ilike.*${encodeURIComponent(cleaned)}*`);
+      anyGroups.push(`or(${op.any.map(c => `${c}.ilike.*${encodeURIComponent(cleaned)}*`).join(',')})`);
     }
   }
+  if (anyGroups.length) parts.push(`and=(${anyGroups.join(',')})`);
+
   // A specific filter needs only a few rows; "list everything" questions need the whole table
-  // (the largest tables hold about 20 rows).
-  const filtered = parts.length > 0;
-  parts.push(`order=${spec.order}`, `limit=${filtered && textFilters ? 5 : MAX_API_ROWS}`);
+  // (or, for big tables, its first rows) with the short columns only.
+  const filtered = used.length > 0;
+  const listing = !filtered || (spec.listWhen && used.every(k => spec.listWhen.includes(k)));
+  if (listing && spec.list) parts.unshift(`select=${spec.list}`);
+  const limit = filtered && textFilters && !listing ? (spec.limit || 5) : MAX_API_ROWS;
+  parts.push(`order=${spec.order}`, `limit=${limit}`);
   return { path: `${spec.table}?${parts.join('&')}`, table: spec.table };
 }
 
