@@ -13,6 +13,8 @@
   let messages = [];
   let busy = false;
   let controller = null; // aborts the answer being written (stop button)
+  let editingId = null;  // question being edited in place (its bubble becomes a text box)
+  let lastBotId = null;  // only the newest answer gets the retry button
   let uid = 0;
   let chatId = null; // id of the saved chat on screen; null until its first question is answered
 
@@ -35,8 +37,7 @@
   // Saves the chat on screen as the newest entry. Called after each answer and feedback change.
   function saveChat() {
     if (KIOSK) return;
-    const kept = messages.filter(m => KEEP_ROLES.includes(m.role))
-      .map(m => (m.role === 'bot' ? { ...m, inlineOpen: false } : m));
+    const kept = messages.filter(m => KEEP_ROLES.includes(m.role));
     const firstQ = kept.find(m => m.role === 'user');
     if (!firstQ) return;
     if (!chatId) chatId = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -51,6 +52,7 @@
     const c = loadChats().find(x => x.id === id);
     if (!c) { renderHistory(); return; }
     chatId = c.id;
+    editingId = null;
     messages = c.messages;
     uid = Math.max(uid, ...messages.map(m => m.id || 0));
     if (c.session) api.setSession(c.session); else api.newSession();
@@ -91,9 +93,8 @@
   }
 
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  // [E1] in an answer becomes a small numbered button that opens that source.
-  const citeHTML = html => html.replace(/\[E(\d+)\]/g,
-    (_, n) => `<button class="cite" type="button" data-cite="E${n}" aria-label="ดูแหล่งที่มาที่ ${n}">${n}</button>`);
+  // The model marks sources as [E1]; sources are not shown, so the markers are dropped.
+  const stripCites = html => html.replace(/\s*\[E\d+\]/g, '');
   // Answers use a small subset of Markdown: **bold**, "1." and "- " lists, "### heading" lines and bare URLs.
   // The text is escaped first, so only these few tags can ever appear.
   const inlineHTML = s => s
@@ -131,7 +132,7 @@
       }
     }
     flushPara(); flushList();
-    return citeHTML(inlineHTML(html));
+    return stripCites(inlineHTML(html));
   }
 
   // The answer may end with "ถามต่อ: q1 | q2 | q3" (suggested next questions). It is split off and shown
@@ -166,53 +167,16 @@
   // Screen readers hear finished answers only (the chat itself is redrawn while text streams in).
   const announce = text => { const el = $('srStatus'); el.textContent = ''; setTimeout(() => { el.textContent = text; }, 50); };
 
-  $('notice').textContent = cfg.notice;
   $('appName').textContent = cfg.appName;
   $('tagline').textContent = cfg.tagline;
   document.title = cfg.appName;
   count.textContent = `0/${MAX}`;
-
-  // ---------- Evidence ----------
-  function evidenceHTML(a) {
-    const gate = `<div class="gate ${a.gate.pass ? 'pass' : 'fail'}"><span><b>${a.gate.pass ? 'ตรวจแหล่งที่มาแล้ว' : 'ไม่พบแหล่งที่มา'}</b> · ${esc(a.gate.text)}</span></div>`;
-    const cards = (a.evidence || []).map((e, i) => `
-      <article class="ev-card${e.kind === 'doc' ? ' is-doc' : ''}" data-ref="${esc(e.ref || `E${i + 1}`)}">
-        <div class="ev-top">
-          <span class="ev-num">${(e.ref || `E${i + 1}`).replace('E', '')}</span>
-          <span class="ev-kind ${e.kind === 'doc' ? 'doc' : 'api'}">${e.kind === 'doc' ? 'คู่มือ' : 'ฐานข้อมูล'}</span>
-          <span class="ev-id">${esc(e.id)}</span>
-        </div>
-        <div class="ev-title">${esc(e.title)}</div>
-        ${e.snip ? `<p class="ev-snip">${a.html ? e.snip : esc(e.snip)}</p>` : ''}
-        ${e.json ? `<pre class="ev-json">${esc(e.json)}</pre>` : ''}
-        ${e.meta ? `<div class="ev-meta">${esc(e.meta)}</div>` : ''}
-      </article>`).join('');
-    return gate + (cards || '<p class="empty-ev">คำตอบนี้ไม่ได้ใช้ข้อมูลจากคู่มือหรือฐานข้อมูล</p>');
-  }
-
-  // Opens one answer's sources under the answer and, when ref is given, scrolls to and highlights that source.
-  function openEvidence(m, ref) {
-    m.inlineOpen = true;
-    const bubble = chat.querySelector(`.bubble[data-mid="${m.id}"]`);
-    if (!bubble) return;
-    bubble.querySelector('.ev-inline').classList.add('open');
-    bubble.querySelector('[data-ev]').setAttribute('aria-expanded', 'true');
-    if (!ref) return;
-    const card = bubble.querySelector(`.ev-card[data-ref="${ref}"]`);
-    if (card) {
-      card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      card.classList.remove('flash');
-      void card.offsetWidth;
-      card.classList.add('flash');
-    }
-  }
 
   // ---------- Messages ----------
   const AVATAR = '<div class="avatar" aria-hidden="true"><img src="/assets/mbs-logo.png" alt=""></div>';
 
   // Lucide icons (lucide.dev, ISC license), inlined so the page needs no extra request.
   const ICON_PATHS = {
-    evidence: '<path d="M12 21V7"/><path d="m16 12 2 2 4-4"/><path d="M22 6V4a1 1 0 0 0-1-1h-5a4 4 0 0 0-4 4 4 4 0 0 0-4-4H3a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h6a3 3 0 0 1 3 3 3 3 0 0 1 3-3h6a1 1 0 0 0 1-1v-1.3"/>',
     copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
     trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
@@ -224,6 +188,8 @@
     wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
     briefcase: '<path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/>',
     retry: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+    edit: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+    arrowDown: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
     down: '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>',
   };
   const icon = (name, size = 16) => `<svg class="icon" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
@@ -241,7 +207,7 @@
     <div class="hero">
       <img class="hero-logo" src="/assets/mbs-logo.png" width="72" height="72" alt="">
       <h2>สวัสดีครับ ถามเรื่องเรียนได้เลย</h2>
-      <p class="hero-sub">${KIOSK ? 'แตะหัวข้อด้านล่าง หรือพิมพ์คำถามในช่องด้านล่างสุด' : 'เลือกหัวข้อเพื่อเริ่ม หรือพิมพ์คำถามของคุณเอง'} ทุกคำตอบบอกที่มาของข้อมูล</p>
+      <p class="hero-sub">${KIOSK ? 'แตะหัวข้อด้านล่าง หรือพิมพ์คำถามในช่องด้านล่างสุด' : 'เลือกหัวข้อเพื่อเริ่ม หรือพิมพ์คำถามของคุณเอง'}</p>
       <div class="topics">
         ${TOPICS.map(t => `<button class="topic" type="button" data-fq="${esc(t.q)}">
           <span class="topic-icon" aria-hidden="true">${icon(t.icon, 20)}</span>
@@ -253,8 +219,6 @@
 
   function botHTML(m) {
     const a = m.data;
-    const n = (a.evidence || []).length;
-    const evTip = n ? `ดูแหล่งที่มา ${n} รายการ` : 'ดูผลการตรวจแหล่งที่มา';
     // In kiosk mode (touch screen, no hover) each icon also shows a short text label.
     const label = t => `<span class="btn-label">${t}</span>`;
     return `
@@ -265,26 +229,41 @@
       </div>
       <div class="foot-row">
         <div class="actions">
-          ${a.route === 'chat' ? '' : `<button class="icon-btn ev-btn" type="button" data-ev="${m.id}" data-tip="${evTip}" aria-label="${evTip}" aria-expanded="${!!m.inlineOpen}">${icon('evidence')}${n ? `<span class="count-badge">${n}</span>` : ''}${label('ที่มา')}</button>`}
           <button class="icon-btn" type="button" data-copy="${m.id}" data-tip="คัดลอก" aria-label="คัดลอกคำตอบ">${icon('copy')}${label('คัดลอก')}</button>
           <button class="icon-btn fb" type="button" data-fb="up" data-id="${m.id}" data-tip="ตอบตรงคำถาม" aria-label="ตอบตรงคำถาม" aria-pressed="${m.fb === 'up'}">${icon('up')}${label('ตรง')}</button>
           <button class="icon-btn fb" type="button" data-fb="down" data-id="${m.id}" data-tip="ตอบไม่ตรงคำถาม" aria-label="ตอบไม่ตรงคำถาม" aria-pressed="${m.fb === 'down'}">${icon('down')}${label('ไม่ตรง')}</button>
+          ${m.id === lastBotId ? `<button class="icon-btn" type="button" data-retry="${m.id}" data-tip="ตอบใหม่" aria-label="ตอบคำถามนี้ใหม่">${icon('retry')}${label('ตอบใหม่')}</button>` : ''}
         </div>
         <span class="time">ตอบใน ${m.secs.toFixed(1)} วินาที</span>
       </div>
-      ${a.route === 'chat' ? '' : `<div class="ev-inline ${m.inlineOpen ? 'open' : ''}">${evidenceHTML(a)}</div>`}`;
+`;
   }
 
   function messageHTML(m) {
     switch (m.role) {
       case 'user':
-        return `<div class="msg user"><div class="bubble">${esc(m.text)}</div></div>`;
+        if (m.id === editingId) {
+          return `<div class="msg user editing"><div class="edit-box">
+            <textarea class="edit-input" data-edit-input="${m.id}" rows="2" maxlength="${MAX}" aria-label="แก้คำถาม">${esc(m.text)}</textarea>
+            <div class="edit-actions">
+              <button class="edit-cancel" type="button" data-edit-cancel="${m.id}">ยกเลิก</button>
+              <button class="edit-send" type="button" data-edit-send="${m.id}">ส่ง</button>
+            </div>
+          </div></div>`;
+        }
+        return `<div class="msg user"><div class="user-col">
+          <div class="bubble">${esc(m.text)}</div>
+          <div class="actions user-actions">
+            <button class="icon-btn" type="button" data-edit="${m.id}" data-tip="แก้คำถาม" aria-label="แก้คำถามแล้วถามใหม่">${icon('edit')}<span class="btn-label">แก้</span></button>
+            <button class="icon-btn" type="button" data-copy="${m.id}" data-tip="คัดลอก" aria-label="คัดลอกคำถาม">${icon('copy')}<span class="btn-label">คัดลอก</span></button>
+          </div>
+        </div></div>`;
       case 'welcome':
         return `<div class="msg bot">${AVATAR}<div class="bubble"><div class="answer">
           <p><b>สวัสดีครับ</b> ถามเรื่องการเรียน หลักสูตร ปฏิทินการศึกษา การรับสมัคร ค่าเทอมและทุน หอพัก หรือฝึกงานได้เลย</p>
           ${KIOSK
             ? '<p><b>แตะคำถามตัวอย่างด้านซ้าย</b> หรือพิมพ์คำถามของคุณในช่องด้านล่าง</p>'
-            : '<p>ทุกคำตอบบอกที่มาของข้อมูล ถ้าเรื่องที่ถามไม่มีในระบบ จะบอกตรง ๆ ว่าไม่พบ</p>'}
+            : '<p>ถ้าเรื่องที่ถามไม่มีในระบบ จะบอกตรง ๆ ว่าไม่พบ</p>'}
         </div></div></div>`;
       case 'pending': {
         // Typing dots, the step in progress ("ค้นคู่มือการเรียน…") and a thin bar of the steps so far.
@@ -310,13 +289,62 @@
     }
   }
 
-  function render() {
+  function render(keepScroll = false) {
     // Before the first question: the welcome screen with topic cards. After it the greeting is not repeated.
     const fresh = messages.length === 1 && messages[0].role === 'welcome';
+    const prevTop = chat.scrollTop;
+    const lastBot = busy ? null : [...messages].reverse().find(m => m.role === 'bot');
+    lastBotId = lastBot ? lastBot.id : null;
     document.body.classList.toggle('has-hero', fresh);
     chat.innerHTML = fresh ? heroHTML() : messages.filter(m => m.role !== 'welcome').map(messageHTML).join('');
-    chat.scrollTop = fresh ? 0 : chat.scrollHeight;
+    chat.scrollTop = fresh ? 0 : keepScroll ? prevTop : chat.scrollHeight;
+    updateToBottom();
   }
+
+  // Round button above the box that jumps back to the newest message after scrolling up.
+  const toBottom = $('toBottom');
+  function updateToBottom() {
+    const away = chat.scrollHeight - chat.scrollTop - chat.clientHeight;
+    toBottom.hidden = document.body.classList.contains('has-hero') || away < 160;
+  }
+  chat.addEventListener('scroll', updateToBottom, { passive: true });
+  toBottom.addEventListener('click', () => chat.scrollTo({ top: chat.scrollHeight, behavior: 'smooth' }));
+
+  // ---------- Editing a question ----------
+  function startEdit(id) {
+    if (busy) return;
+    editingId = id;
+    render(true);
+    const box = chat.querySelector(`[data-edit-input="${id}"]`);
+    if (!box) return;
+    box.style.height = box.scrollHeight + 'px';
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  }
+  function cancelEdit() {
+    editingId = null;
+    render(true);
+  }
+  // Sending an edited question drops it and everything after it, then asks the new text.
+  function sendEdit(id) {
+    const box = chat.querySelector(`[data-edit-input="${id}"]`);
+    const text = box ? box.value.trim() : '';
+    if (!text || busy) return;
+    const i = messages.findIndex(x => x.id === id);
+    editingId = null;
+    if (i >= 0) messages.splice(i);
+    ask(text);
+  }
+  chat.addEventListener('keydown', e => {
+    const box = e.target.closest('[data-edit-input]');
+    if (!box) return;
+    if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
+    else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendEdit(+box.dataset.editInput); }
+  });
+  chat.addEventListener('input', e => {
+    const box = e.target.closest('[data-edit-input]');
+    if (box) { box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px'; }
+  });
 
   // ---------- Asking ----------
   // Last few turns, sent so the Router understands follow-up questions.
@@ -335,7 +363,7 @@
     requestAnimationFrame(() => { frameQueued = false; render(); });
   }
 
-  async function ask(text, preset) {
+  async function ask(text, preset, fresh = false) {
     text = text.trim();
     if (busy || !text || text.length > MAX) return;
     busy = true;
@@ -371,6 +399,7 @@
       const answer = await api.ask(text, {
         preset,
         history,
+        fresh,
         signal: controller.signal,
         onPlan: steps => { pending.steps = steps; render(); },
         onStep: i => { pending.at = i; render(); },
@@ -380,7 +409,7 @@
       next = {
         id: pending.id, role: 'bot', question: text, data: answer,
         secs: (performance.now() - pending.start) / 1000,
-        sample: cfg.mode === 'mock', inlineOpen: false,
+        sample: cfg.mode === 'mock',
       };
       const spoken = answer.html
         ? Object.assign(document.createElement('div'), { innerHTML: answer.html }).textContent
@@ -391,7 +420,7 @@
         // Stopped by the user: keep whatever was written so far, or drop the question if nothing was.
         next = streamMsg && answerText(streamMsg.data).trim()
           ? { id: pending.id, role: 'bot', question: text, data: { ...streamMsg.data, evidence: streamMsg.data.evidence || [], gate: streamMsg.data.gate || { pass: false, text: '' } },
-            secs: (performance.now() - pending.start) / 1000, stopped: true, inlineOpen: false }
+            secs: (performance.now() - pending.start) / 1000, stopped: true }
           : null;
         announce('หยุดคำตอบแล้ว');
       } else {
@@ -422,34 +451,34 @@
     if (next && next.role === 'bot') saveChat();
   }
 
-  // Removes a failed question and its error, then asks it again.
-  function retry(errorId) {
-    const i = messages.findIndex(x => x.id === errorId);
+  // Removes a question and its answer (or error), then asks it again.
+  function retry(id) {
+    const i = messages.findIndex(x => x.id === id);
     if (i < 0 || busy) return;
     const failed = messages[i];
     const removeFrom = messages[i - 1] && messages[i - 1].role === 'user' ? i - 1 : i;
-    messages.splice(removeFrom, i - removeFrom + 1);
-    ask(failed.question, failed.preset);
+    messages.splice(removeFrom);
+    ask(failed.question, failed.preset, failed.role === 'bot');
   }
 
   function seed() {
     const ex = D.QA.exam;
     chatId = null;
+    editingId = null;
     messages = [{ id: ++uid, role: 'welcome' }];
     if (cfg.mode === 'mock') {
       messages.push({ id: ++uid, role: 'user', text: ex.q });
-      const first = { id: ++uid, role: 'bot', question: ex.q, data: ex, secs: 17.7, sample: true, inlineOpen: false };
+      const first = { id: ++uid, role: 'bot', question: ex.q, data: ex, secs: 17.7, sample: true };
       messages.push(first);
     }
     renderHistory();
     render();
   }
 
-  // ---------- Sample questions (row above the composer; sidebar list in kiosk mode) ----------
+  // ---------- Sample questions (sidebar list) ----------
   function renderSamples() {
     const html = D.SAMPLE_ORDER.map(k => `<button class="sample" type="button" data-q="${k}">${D.QA[k].q}</button>`).join('');
     $('samples').innerHTML = html;
-    $('suggestRow').innerHTML = html;
   }
 
   // ---------- Events ----------
@@ -466,25 +495,18 @@
     } else if (t.dataset.q) {
       const qa = D.QA[t.dataset.q];
       ask(qa.q, cfg.mode === 'mock' ? qa : undefined);
-    } else if (t.dataset.ev) {
-      const m = messages.find(x => x.id === +t.dataset.ev);
-      if (m.inlineOpen) {
-        m.inlineOpen = false;
-        t.setAttribute('aria-expanded', 'false');
-        t.closest('.bubble').querySelector('.ev-inline').classList.remove('open');
-      } else {
-        openEvidence(m);
-      }
-    } else if (t.dataset.cite) {
-      const bubble = t.closest('.bubble[data-mid]');
-      const m = bubble && messages.find(x => x.id === +bubble.dataset.mid);
-      if (m) openEvidence(m, t.dataset.cite);
     } else if (t.dataset.retry) {
       retry(+t.dataset.retry);
+    } else if (t.dataset.edit) {
+      startEdit(+t.dataset.edit);
+    } else if (t.dataset.editCancel) {
+      cancelEdit();
+    } else if (t.dataset.editSend) {
+      sendEdit(+t.dataset.editSend);
     } else if (t.dataset.copy) {
       const m = messages.find(x => x.id === +t.dataset.copy);
-      let text = plainText(m.data);
-      if (!text) {
+      let text = m.role === 'user' ? m.text : plainText(m.data);
+      if (!text && m.role !== 'user') {
         const tmp = document.createElement('div');
         tmp.innerHTML = bodyHTML(m.data);
         text = tmp.textContent.replace(/\s+\n/g, '\n').trim();

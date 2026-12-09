@@ -56,7 +56,7 @@
     : `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
   let SESSION_ID = newId();
 
-  async function askLive(text, { history = [], onPlan, onStep, onMeta, onDelta, signal }) {
+  async function askLive(text, { history = [], fresh = false, onPlan, onStep, onMeta, onDelta, signal }) {
     const steps = [];
     let meta = { route: 'abstain', backends: [], evidence: [], gate: { pass: false, text: '' } };
     let answer = '';
@@ -65,7 +65,7 @@
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: text, history, session_id: SESSION_ID }),
+      body: JSON.stringify({ question: text, history, session_id: SESSION_ID, ...(fresh ? { fresh: true } : {}) }),
       signal, // the stop button aborts the request and the stream
     });
     if (res.status === 429) throw new Error('busy');

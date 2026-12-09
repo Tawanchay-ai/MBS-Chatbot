@@ -172,7 +172,8 @@ export default async function handler(req, res) {
 
     // Follow-up answers depend on the earlier messages, so only questions without history use the answer cache.
     const answerKey = history.length ? null : `${qKey}|${JSON.stringify(plan)}`;
-    const cached = answerKey ? cacheGet(answerCache, answerKey) : undefined;
+    // "ตอบใหม่" (retry) sends fresh: true to skip the stored answer and write a new one.
+    const cached = answerKey && !body?.fresh ? cacheGet(answerCache, answerKey) : undefined;
     console.log('[chat] plan', JSON.stringify(plan), planFromCache ? '(plan cached)' : '', cached ? '(answer cached)' : '');
     if (cached) {
       send({ type: 'meta', ...cached.meta });
