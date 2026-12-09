@@ -1,4 +1,5 @@
 scripts
+tests
 .env
 .env.*
 README.md
