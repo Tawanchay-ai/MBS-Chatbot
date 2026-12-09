@@ -60,9 +60,9 @@ describe('POST /api/feedback', () => {
     assert.equal(calls.length, 0);
   });
 
-  // Number(null) and Number('') are 0, so these currently clear the vote instead of being rejected.
-  test('value null / empty string should be rejected', { todo: 'Number(null) === 0 passes validation' }, async () => {
-    for (const value of [null, '']) assert.equal((await call({ id: ID, value })).status, 400, String(value));
+  test('value null / empty string / blank / boolean is rejected (not read as 0 = clear vote)', async () => {
+    for (const value of [null, '', '  ', false, true, []]) assert.equal((await call({ id: ID, value })).status, 400, String(value));
+    assert.equal(calls.length, 0);
   });
 
   test('accepts 1, -1, 0 (also as numeric strings) and uppercase UUIDs', async () => {

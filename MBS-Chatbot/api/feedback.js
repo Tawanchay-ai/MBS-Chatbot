@@ -18,7 +18,9 @@ export default async function handler(req, res) {
     try { body = JSON.parse(body); } catch { body = {}; }
   }
   const id = String(body?.id || '');
-  const value = Number(body?.value);
+  // Only the numbers 1, -1 and 0 (or the same as text, e.g. "1"); null, "" and other values are rejected.
+  const raw = body?.value;
+  const value = (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) ? Number(raw) : NaN;
   if (!UUID.test(id) || ![1, -1, 0].includes(value)) {
     res.statusCode = 400;
     res.end(JSON.stringify({ error: 'invalid' }));

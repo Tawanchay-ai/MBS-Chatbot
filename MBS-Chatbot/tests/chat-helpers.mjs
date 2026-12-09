@@ -19,10 +19,13 @@ export const openaiStreamBody = pieces => sse([
 ]);
 
 export function fakeRes() {
-  const res = { headers: {}, statusCode: 0, chunks: [], ended: false };
+  const res = { headers: {}, statusCode: 0, chunks: [], ended: false, writableEnded: false, destroyed: false, listeners: {} };
   res.setHeader = (k, v) => { res.headers[k] = v; };
   res.write = s => { res.chunks.push(s); return true; };
-  res.end = s => { if (s !== undefined) res.chunks.push(s); res.ended = true; };
+  res.end = s => { if (s !== undefined) res.chunks.push(s); res.ended = true; res.writableEnded = true; };
+  res.on = (event, fn) => { (res.listeners[event] ||= []).push(fn); return res; };
+  // Simulates the browser dropping the connection (the stop button).
+  res.disconnect = () => { res.destroyed = true; for (const fn of res.listeners.close || []) fn(); };
   Object.defineProperty(res, 'body', { get: () => res.chunks.join('') });
   Object.defineProperty(res, 'events', {
     get: () => res.body.split('\n').filter(Boolean).map(l => JSON.parse(l)),

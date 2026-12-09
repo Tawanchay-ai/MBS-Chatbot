@@ -97,6 +97,11 @@ describe('textToHTML: structure', () => {
   test('headings become a styled paragraph without ** markers', () => {
     assert.equal(textToHTML('### **หัวข้อ**'), '<p class="ans-h">หัวข้อ</p>');
   });
+  test('a URL followed by [E1] still becomes one clean link', () => {
+    const html = textToHTML('ดูที่ https://mbs.msu.ac.th/th/[E1] ครับ');
+    assert.match(html, /<a href="https:\/\/mbs\.msu\.ac\.th\/th\/" target="_blank" rel="noopener noreferrer">https:\/\/mbs\.msu\.ac\.th\/th\/<\/a>/);
+    assert.ok(!html.includes('[E1]'));
+  });
   test('[E1] source markers are removed from the answer', () => {
     const html = textToHTML('ค่าเทอม 20,000 [E1][E12]');
     assert.ok(!/\[E\d+\]/.test(html));

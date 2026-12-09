@@ -120,8 +120,13 @@ export default async function handler(req, res) {
   res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('X-Accel-Buffering', 'no');
-  const send = obj => res.write(`${JSON.stringify(obj)}\n`);
+  const send = obj => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(obj)}\n`); };
   const startedAt = Date.now();
+  // When the user presses stop, the browser drops the connection: cancel the AI answer too,
+  // so it stops using quota for text nobody will read.
+  const stop = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) stop.abort(); });
+  let partial = '';
 
   // Sends the answer's closing events and records the question in chat_logs.
   async function finish(meta, text, { cached = false } = {}) {
@@ -249,11 +254,20 @@ export default async function handler(req, res) {
     // ("แล้วหอหญิงล่ะ") are understood; facts still come from the evidence alone.
     send({ type: 'step', key: 'answer' });
     const text = await chatStream(answerSystem(result.evidenceText), [...history, { role: 'user', content: question }], piece => {
+      partial += piece;
       send({ type: 'delta', text: piece });
-    }, { reasoning: plan.reasoning });
+    }, { reasoning: plan.reasoning, signal: stop.signal });
     if (text.trim() && answerKey) cacheSet(answerCache, answerKey, { meta, text });
     await finish(meta, text);
   } catch (err) {
+    if (stop.signal.aborted) {
+      // Stopped by the user: keep what was written, not an error.
+      await logChat({
+        sessionId, question, cached: false, route: 'stopped', backends: [], gatePass: false,
+        answer: partial, latencyMs: Date.now() - startedAt,   // route "stopped", not counted as an error
+      });
+      return;
+    }
     console.error('[chat] failed:', err);
     // 429 = our quota, 503 = the AI provider is overloaded: both clear up if the user waits a little.
     const code = err?.status === 429 || err?.status === 503 ? 'busy' : 'server';

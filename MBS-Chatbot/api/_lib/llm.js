@@ -27,12 +27,14 @@ const embedProvider = () => (process.env.EMBED_PROVIDER || llmProvider()).toLowe
 const RETRY_STATUS = new Set([500, 502, 503, 504]);
 const RETRY_DELAYS_MS = [700, 1800];
 
-async function post(url, headers, body) {
+// signal (optional) cancels the request, e.g. when the user stops the answer and the browser disconnects.
+async function post(url, headers, body, signal) {
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
+      signal,
     });
     if (res.ok) return res;
     const detail = await res.text().catch(() => '');
@@ -82,14 +84,14 @@ async function openaiJSON(system, messages) {
   return json.choices?.[0]?.message?.content || '';
 }
 
-async function openaiStream(system, messages, onDelta) {
+async function openaiStream(system, messages, onDelta, { signal } = {}) {
   const res = await post(`${OPENAI}/chat/completions`, openaiAuth(), {
     model: openaiModel(),
     temperature: 0.2,
     max_tokens: 800,
     stream: true,
     messages: [{ role: 'system', content: system }, ...messages],
-  });
+  }, signal);
   let full = '';
   await readSSE(res, data => {
     if (!data || data === '[DONE]') return;
@@ -130,7 +132,7 @@ async function geminiJSON(system, messages) {
 
 // reasoning: true turns on Gemini "thinking" for questions with several conditions.
 // It costs a little more time and tokens, so simple questions skip it. GEMINI_THINKING_LEVEL=off disables it.
-async function geminiStream(system, messages, onDelta, { reasoning = false } = {}) {
+async function geminiStream(system, messages, onDelta, { reasoning = false, signal } = {}) {
   const level = env('GEMINI_THINKING_LEVEL', 'medium');
   const generationConfig = { temperature: 0.2, maxOutputTokens: 4096 };
   if (reasoning && level !== 'off') generationConfig.thinkingConfig = { thinkingLevel: level };
@@ -138,7 +140,7 @@ async function geminiStream(system, messages, onDelta, { reasoning = false } = {
     systemInstruction: { parts: [{ text: system }] },
     contents: geminiContents(messages),
     generationConfig,
-  });
+  }, signal);
   let full = '';
   await readSSE(res, data => {
     if (!data) return;
@@ -204,7 +206,7 @@ export function chatJSON(system, messages) {
 }
 
 export function chatStream(system, messages, onDelta, options = {}) {
-  return llmProvider() === 'gemini' ? geminiStream(system, messages, onDelta, options) : openaiStream(system, messages, onDelta);
+  return llmProvider() === 'gemini' ? geminiStream(system, messages, onDelta, options) : openaiStream(system, messages, onDelta, options);
 }
 
 // kind: "query" for questions, "document" for handbook chunks

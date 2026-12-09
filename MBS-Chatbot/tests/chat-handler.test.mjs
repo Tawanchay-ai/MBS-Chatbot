@@ -507,6 +507,48 @@ describe('error mapping', () => {
     assert.ok(!types(res).includes('done'));
   });
 
+  test('user stops the answer: the AI stream is cancelled, partial text logged as "stopped", no error event', async () => {
+    const handler = await load();
+    const res = fakeRes();
+    let answerSignal;
+    // The answer stream sends one piece, then waits until it is aborted (like a slow model).
+    const prev = globalThis.fetch;
+    globalThis.fetch = async (url, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : undefined;
+      if (String(url).includes('chat/completions') && body?.stream) {
+        answerSignal = init.signal;
+        calls.push({ url: String(url), method: 'POST', headers: init.headers, body });
+        const enc = new TextEncoder();
+        return new Response(new ReadableStream({
+          start(c) {
+            c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: 'ค่าเทอม ' } }] })}\n\n`));
+            init.signal.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError')));
+            setTimeout(() => res.disconnect(), 5);
+          },
+        }), { status: 200 });
+      }
+      return prev(url, init);
+    };
+    try {
+      await handler(fakeReq({ body: { question: 'ค่าเทอมเท่าไร' } }), res);
+    } finally { globalThis.fetch = prev; }
+    assert.ok(answerSignal, 'the answer request carries an abort signal');
+    assert.equal(answerSignal.aborted, true);
+    assert.ok(!types(res).includes('error'));
+    assert.ok(!types(res).includes('done'));
+    const log = logCalls().at(-1).body;
+    assert.equal(log.p_route, 'stopped');
+    assert.equal(log.p_error, null);
+    assert.equal(log.p_answer, 'ค่าเทอม ');
+  });
+
+  test('a finished answer does not abort anything when the connection closes afterwards', async () => {
+    const handler = await load({ CHAT_LOGGING: 'off' });
+    const res = await ask(handler, { question: 'ค่าเทอมเท่าไร' });
+    res.disconnect();
+    assert.equal(types(res).at(-1), 'done');
+  });
+
   test('missing LLM key is a plain "server" error without naming the variable', async () => {
     const handler = await load({ CHAT_LOGGING: 'off', OPENAI_API_KEY: undefined });
     const keep = process.env.OPENAI_API_KEY; delete process.env.OPENAI_API_KEY;

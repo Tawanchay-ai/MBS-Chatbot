@@ -132,7 +132,7 @@
       }
     }
     flushPara(); flushList();
-    return stripCites(inlineHTML(html));
+    return inlineHTML(stripCites(html));   // markers go first, so a URL next to [E1] still links correctly
   }
 
   // The answer may end with "ถามต่อ: q1 | q2 | q3" (suggested next questions). It is split off and shown
