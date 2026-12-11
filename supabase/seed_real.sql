@@ -1,7 +1,7 @@
 -- MBS ChatBot: ข้อมูลจริงของตารางเชิงโครงสร้าง (แทนข้อมูลทดสอบใน seed_test.sql)
 -- รวบรวมจากไฟล์ใน knowledge/ (11 หลักสูตร, 13 การรับสมัคร, 16 ช่องทางติดต่อ, 17 ปฏิทินและฝึกงาน, 01 กองทะเบียน, 15 หอพัก)
 -- ปรับปรุง: 29 พฤศจิกายน 2569
--- วิธีใช้: Supabase → SQL Editor → วางทั้งไฟล์ → Run (ลบข้อมูลเดิมทั้ง 6 ตารางแล้วใส่ใหม่)
+-- วิธีใช้: Supabase → SQL Editor → วางทั้งไฟล์ → Run (ลบข้อมูลเดิมทั้ง 6 ตารางแล้วใส่ใหม่ ยกเว้นอาจารย์ผู้รับผิดชอบหลักสูตรใน advisors ที่มาจาก lecturers.sql)
 -- แก้ข้อมูลในไฟล์ knowledge แล้ว ให้แก้ไฟล์นี้ให้ตรงกันด้วย
 -- วันที่ในคอลัมน์ date เป็น ค.ศ. (2569 = 2026, 2570 = 2027)
 
@@ -11,7 +11,7 @@ delete from academic_calendar;
 delete from programs;
 delete from admissions;
 delete from internships;
-delete from advisors;
+delete from advisors where role = 'อาจารย์ที่ปรึกษา';  -- อาจารย์ผู้รับผิดชอบหลักสูตรมาจาก lecturers.sql ไม่ลบ
 delete from contacts;
 
 -- ปฏิทินการศึกษา ภาคเรียนที่ 2/2569 ปริญญาตรี ภาคปกติ

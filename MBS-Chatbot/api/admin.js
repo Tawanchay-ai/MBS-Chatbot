@@ -347,7 +347,7 @@ const ACTIONS = {
       const day = new Date(today.getTime() - i * 86_400_000).toISOString().slice(0, 10);
       daily.push(byDay.get(day) || {
         day, questions: 0, sessions: 0, document: 0, api: 0, hybrid: 0, chat: 0, abstain: 0, errors: 0,
-        answered: 0, cached: 0, thumbs_up: 0, thumbs_down: 0, avg_ms: null, ai_calls: 0,
+        answered: 0, cached: 0, thumbs_up: 0, thumbs_down: 0, avg_ms: null, ai_calls: 0, stopped: 0,
       });
     }
     const brief = r => ({ ...r, answer: r.answer ? String(r.answer).slice(0, 300) : null });

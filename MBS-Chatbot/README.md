@@ -48,10 +48,13 @@ uniwise-web/
 
 1. สร้างโปรเจกต์ที่ https://supabase.com (เลือก Region ที่ใกล้ เช่น Singapore)
 2. **SQL Editor** รันไฟล์ตามลำดับ (วางทั้งไฟล์แล้วกด Run)
-   1. `../supabase/schema.sql` ตารางปฏิทิน หลักสูตร การรับสมัคร ฝึกงาน อาจารย์ที่ปรึกษา ติดต่อ
+   1. `../supabase/schema.sql` ตารางปฏิทิน หลักสูตร การรับสมัคร ฝึกงาน อาจารย์ ติดต่อ
    2. `../supabase/handbook.sql` ตารางคู่มือและฟังก์ชันค้นหา
-   3. `../supabase/seed_test.sql` ข้อมูลทดสอบ (ข้ามได้ถ้าจะใส่ข้อมูลจริงเลย)
-   4. `../supabase/admin.sql` ตารางต้นฉบับคู่มือ ประวัติการแก้ไข และสิทธิ์ของหลังบ้าน
+   3. `../supabase/admin.sql` ตารางต้นฉบับคู่มือ ประวัติการแก้ไข และสิทธิ์ของหลังบ้าน
+   4. `../supabase/structured_v2.sql` ตารางรายวิชา กำหนดการ TCAS และคอลัมน์เพิ่มของหลักสูตร (ต้องรันหลัง admin.sql)
+   5. `../supabase/chat_logs.sql` บันทึกการถามตอบและปุ่มตรง/ไม่ตรง
+   6. ข้อมูล: `../supabase/seed_real.sql` (ข้อมูลจริง) หรือ `../supabase/seed_test.sql` (ข้อมูลทดสอบ)
+   7. `../supabase/lecturers.sql` อาจารย์ผู้รับผิดชอบหลักสูตร (รันซ้ำได้ และ `seed_real.sql` ไม่ลบข้อมูลชุดนี้)
 3. **Project Settings → API** เก็บค่า `Project URL`, `anon public` และ `service_role`
 
 ### 2. API key ของ AI (เลือกอย่างใดอย่างหนึ่ง)

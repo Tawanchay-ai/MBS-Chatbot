@@ -54,14 +54,26 @@ create table if not exists internships (
 
 -- อาจารย์ที่ปรึกษา (backend: advisor)
 create table if not exists advisors (
-  id            bigserial primary key,
-  major_name    text not null,
-  year_level    int,                    -- ชั้นปี
-  advisor_name  text not null,
-  room          text,
-  email         text,
-  updated_at    timestamptz not null default now()
+  id              bigserial primary key,
+  role            text not null default 'อาจารย์ที่ปรึกษา',  -- อาจารย์ที่ปรึกษา | อาจารย์ผู้รับผิดชอบหลักสูตร
+  degree_level    text,                   -- ปริญญาตรี | ปริญญาโท | ปริญญาเอก
+  major_name      text not null,
+  program_name_en text,
+  year_level      int,                    -- ชั้นปี (เฉพาะอาจารย์ที่ปรึกษา)
+  advisor_name    text not null,
+  room            text,
+  email           text,
+  note            text,
+  source_url      text,
+  updated_at      timestamptz not null default now()
 );
+-- ตารางที่สร้างไว้ก่อนมีคอลัมน์ข้างบน: เพิ่มให้ (รันซ้ำได้)
+alter table advisors
+  add column if not exists role            text not null default 'อาจารย์ที่ปรึกษา',
+  add column if not exists degree_level    text,
+  add column if not exists program_name_en text,
+  add column if not exists note            text,
+  add column if not exists source_url      text;
 
 -- ช่องทางติดต่อหน่วยงาน (backend: contact)
 create table if not exists contacts (

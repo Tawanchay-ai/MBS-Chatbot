@@ -61,7 +61,7 @@ describe('POST /api/feedback', () => {
   });
 
   test('value null / empty string / blank / boolean is rejected (not read as 0 = clear vote)', async () => {
-    for (const value of [null, '', '  ', false, true, []]) assert.equal((await call({ id: ID, value })).status, 400, String(value));
+    for (const value of [null, '', '  ', false, true, [], '0x1', '+1', '1e0', ' -1 ', '1.0']) assert.equal((await call({ id: ID, value })).status, 400, String(value));
     assert.equal(calls.length, 0);
   });
 

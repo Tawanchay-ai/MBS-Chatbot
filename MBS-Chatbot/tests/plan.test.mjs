@@ -284,3 +284,16 @@ describe('evidenceGate', () => {
     assert.equal(evidenceGate({ route: 'api', rows: 'nope' }).pass, false);
   });
 });
+
+describe('advisor backend (lecturers)', () => {
+  test('listing by role keeps room and email, so contact questions can be answered', () => {
+    const { path } = buildApiPath('advisor', { role: 'ที่ปรึกษา' });
+    assert.match(path, /select=[^&]*\broom\b/);
+    assert.match(path, /select=[^&]*\bemail\b/);
+  });
+  test('a programme question gets up to 12 rows (4 years of advisors + responsible lecturers)', () => {
+    const { path } = buildApiPath('advisor', { major_name: 'การตลาด' });
+    assert.match(path, /limit=12$/);
+    assert.match(path, /or\(major_name\.ilike\.\*.+\*,program_name_en\.ilike\.\*.+\*\)/);
+  });
+});

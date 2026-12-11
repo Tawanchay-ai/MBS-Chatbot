@@ -242,10 +242,13 @@ create policy "admin read" on chat_logs for select to authenticated using (is_ad
 -- สรุปรายวันตามเวลาไทย ย้อนหลัง p_days วัน
 -- ai_calls = จำนวนครั้งที่เรียกโมเดลตอบโดยประมาณ (ใช้เทียบกับโควตา RPD ของ Gemini):
 --   ตอบจากคู่มือ/ตาราง = 2 ครั้ง (Router + ตอบ), งดตอบหรือขัดข้อง = 1 ครั้ง, ทักทายหรือตอบจาก cache = 0
-create or replace function admin_daily_stats(p_days int default 30)
+--   ผู้ใช้กดหยุด (route stopped) = 2 ครั้งถ้าเริ่มเขียนคำตอบแล้ว ไม่อย่างนั้น 1 ครั้ง
+-- เพิ่มคอลัมน์ stopped (ธันวาคม 2569): ชนิดผลลัพธ์เปลี่ยน จึงต้อง drop ก่อน
+drop function if exists admin_daily_stats(int);
+create function admin_daily_stats(p_days int default 30)
 returns table (
   day date, questions int, sessions int, document int, api int, hybrid int, chat int, abstain int, errors int,
-  answered int, cached int, thumbs_up int, thumbs_down int, avg_ms int, ai_calls int
+  answered int, cached int, thumbs_up int, thumbs_down int, avg_ms int, ai_calls int, stopped int
 )
 language sql
 stable
@@ -266,12 +269,17 @@ as $$
     count(*) filter (where cached)::int,
     count(*) filter (where feedback = 1)::int,
     count(*) filter (where feedback = -1)::int,
-    round(avg(latency_ms) filter (where not cached and route <> 'chat'))::int,
-    sum(case when cached or route = 'chat' then 0 when route in ('abstain', 'error') then 1 else 2 end)::int
+    round(avg(latency_ms) filter (where not cached and route not in ('chat', 'stopped')))::int,
+    sum(case when cached or route = 'chat' then 0
+             when route in ('abstain', 'error') then 1
+             when route = 'stopped' and coalesce(answer, '') = '' then 1
+             else 2 end)::int,
+    count(*) filter (where route = 'stopped')::int
   from chat_logs
   where created_at >= (date_trunc('day', now() at time zone 'Asia/Bangkok') - make_interval(days => greatest(least(p_days, 366), 1) - 1)) at time zone 'Asia/Bangkok'
   group by 1
   order by 1;
 $$;
 revoke all on function admin_daily_stats(int) from public;
+revoke execute on function admin_daily_stats(int) from anon;
 grant execute on function admin_daily_stats(int) to authenticated;

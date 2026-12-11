@@ -53,7 +53,8 @@ export const BACKENDS = {
     },
     order: 'role.asc,degree_level.desc,id.asc',
     listWhen: ['role', 'degree_level'],
-    list: 'id,role,degree_level,major_name,year_level,advisor_name',
+    list: 'id,role,degree_level,major_name,year_level,advisor_name,room,email',
+    limit: 12,   // a programme can have advisors for 4 years plus responsible lecturers at 3 levels
   },
   contact: { table: 'contacts', filters: { unit: 'ilike' }, order: 'unit.asc' },
 };

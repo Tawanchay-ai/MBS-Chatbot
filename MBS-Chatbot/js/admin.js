@@ -332,7 +332,7 @@ async function removeRow(name, row) {
 // ---------------- usage statistics ----------------
 const ROUTE_NAMES = [
   ['document', 'ตอบจากคู่มือ'], ['api', 'ตอบจากตาราง'], ['hybrid', 'คู่มือ + ตาราง'],
-  ['chat', 'ทักทาย'], ['abstain', 'งดตอบ'], ['errors', 'ระบบขัดข้อง'],
+  ['chat', 'ทักทาย'], ['abstain', 'งดตอบ'], ['stopped', 'ผู้ใช้กดหยุด'], ['errors', 'ระบบขัดข้อง'],
 ];
 const fmt = n => Number(n || 0).toLocaleString('th-TH');
 const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '–');

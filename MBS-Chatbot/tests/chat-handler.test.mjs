@@ -540,6 +540,9 @@ describe('error mapping', () => {
     assert.equal(log.p_route, 'stopped');
     assert.equal(log.p_error, null);
     assert.equal(log.p_answer, 'ค่าเทอม ');
+    assert.deepEqual(log.p_backends, ['document']);
+    assert.equal(log.p_gate_pass, true);
+    assert.equal(log.p_evidence_count, 1);
   });
 
   test('a finished answer does not abort anything when the connection closes afterwards', async () => {

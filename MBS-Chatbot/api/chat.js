@@ -127,6 +127,7 @@ export default async function handler(req, res) {
   const stop = new AbortController();
   res.on('close', () => { if (!res.writableEnded) stop.abort(); });
   let partial = '';
+  let answerMeta = null;   // what the answer was built from, kept for the log if the user stops
 
   // Sends the answer's closing events and records the question in chat_logs.
   async function finish(meta, text, { cached = false } = {}) {
@@ -241,6 +242,7 @@ export default async function handler(req, res) {
       route: plan.route, docs, rows, apiBackend: plan.apiBackend, apiTable, minDocScore: MIN_DOC_SCORE,
     });
     const meta = { route: result.route, backends: result.backends, evidence: result.evidence, gate: result.gate };
+    answerMeta = meta;
     send({ type: 'meta', ...meta });
 
     if (!result.pass) {
@@ -263,7 +265,8 @@ export default async function handler(req, res) {
     if (stop.signal.aborted) {
       // Stopped by the user: keep what was written, not an error.
       await logChat({
-        sessionId, question, cached: false, route: 'stopped', backends: [], gatePass: false,
+        sessionId, question, cached: false, route: 'stopped', backends: answerMeta?.backends || [],
+        gatePass: Boolean(answerMeta?.gate?.pass), evidenceCount: answerMeta?.evidence?.length || 0,
         answer: partial, latencyMs: Date.now() - startedAt,   // route "stopped", not counted as an error
       });
       return;
