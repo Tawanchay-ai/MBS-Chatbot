@@ -54,7 +54,9 @@ export const BACKENDS = {
     order: 'role.asc,degree_level.desc,id.asc',
     listWhen: ['role', 'degree_level'],
     list: 'id,role,degree_level,major_name,year_level,advisor_name,room,email',
-    limit: 12,   // a programme can have advisors for 4 years plus responsible lecturers at 3 levels
+    // The whole lecturer list is small, so a question gets every matching row (up to the global cap)
+    // instead of a fixed few that could cut off advisors or responsible lecturers.
+    limit: MAX_API_ROWS,
   },
   contact: { table: 'contacts', filters: { unit: 'ilike' }, order: 'unit.asc' },
 };

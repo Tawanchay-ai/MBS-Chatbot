@@ -291,9 +291,9 @@ describe('advisor backend (lecturers)', () => {
     assert.match(path, /select=[^&]*\broom\b/);
     assert.match(path, /select=[^&]*\bemail\b/);
   });
-  test('a programme question gets up to 12 rows (4 years of advisors + responsible lecturers)', () => {
+  test('a programme question gets every matching row up to the global cap (60), not a fixed few', () => {
     const { path } = buildApiPath('advisor', { major_name: 'การตลาด' });
-    assert.match(path, /limit=12$/);
+    assert.match(path, /limit=60$/);
     assert.match(path, /or\(major_name\.ilike\.\*.+\*,program_name_en\.ilike\.\*.+\*\)/);
   });
 });
