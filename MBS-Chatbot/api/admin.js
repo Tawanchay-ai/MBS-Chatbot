@@ -38,6 +38,8 @@ const PDF_BUCKET = 'handbook-sources';
 const MAX_PDF = 20 * 1024 * 1024;  // also enforced by the bucket (supabase/admin.sql)
 const PDF_PATH = /^\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\.pdf$/;
 const LOGIN_LIMIT = 10;  // attempts per minute per IP
+// The answer prompt tells the AI to say "ไม่พบข้อมูล" when the evidence does not answer the question.
+const NOT_FOUND = '*ไม่พบข้อมูล*';
 
 const attempts = new Map();
 function tooManyLogins(ip) {
@@ -335,7 +337,9 @@ const ACTIONS = {
       `chat_logs?select=created_at,question,route,answer,error,feedback&created_at=gte.${encodeURIComponent(since)}&${filter}&order=created_at.desc&limit=50`);
     const [rows, abstained, disliked, errors] = await Promise.all([
       userRequest(token, 'rpc/admin_daily_stats', { method: 'POST', body: { p_days: days } }),
-      recent('route=eq.abstain'),
+      // Questions the bot could not answer: it abstained, or it had evidence but the AI wrote "ไม่พบข้อมูล".
+      // Both show which content is missing, so the admin page lists them together.
+      recent(`or=(route.eq.abstain,and(gate_pass.is.true,answer.ilike.${encodeURIComponent(NOT_FOUND)}))`),
       recent('feedback=eq.-1'),
       recent('or=(route.eq.error,error.not.is.null)'),
     ]);

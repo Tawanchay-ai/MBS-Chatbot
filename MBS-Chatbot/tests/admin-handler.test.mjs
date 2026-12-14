@@ -264,6 +264,13 @@ describe('with stubbed Supabase', () => {
     assert.equal(r7.json.days, 7);
     assert.equal(r7.json.daily.length, 7);
   });
+  test('stats: the "no answer" list also has answers where the AI said ไม่พบข้อมูล', async () => {
+    responder = url => json(200, url.includes('rpc/admin_daily_stats') ? [] : []);
+    await call({ action: 'stats', days: 7 });
+    const lists = calls.filter(c => c.url.includes('/rest/v1/chat_logs?')).map(c => decodeURIComponent(c.url));
+    assert.equal(lists.length, 3);
+    assert.ok(lists.some(u => u.includes('&or=(route.eq.abstain,and(gate_pass.is.true,answer.ilike.*ไม่พบข้อมูล*))&')), lists.join('\n'));
+  });
   test('removeDoc: false -> 404, true -> ok', async () => {
     responder = () => json(200, false);
     assert.equal((await call({ action: 'removeDoc', id: 1 })).status, 404);

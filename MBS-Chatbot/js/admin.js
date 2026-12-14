@@ -354,7 +354,9 @@ async function renderStats(days) {
   const d = data.daily;
   const sum = k => d.reduce((n, r) => n + (r[k] || 0), 0);
   const total = sum('questions');
-  const asked = total - sum('chat');  // greetings are not questions that need an answer
+  // Greetings are not questions that need an answer, and a stopped answer has no outcome:
+  // neither counts here, the same as in "answered" (admin_daily_stats).
+  const asked = total - sum('chat') - sum('stopped');
   const today = d[d.length - 1];
   const peak = d.reduce((a, r) => (r.questions > a.questions ? r : a), d[0]);
 
@@ -371,7 +373,7 @@ async function renderStats(days) {
     el('div', { class: 'tiles' },
       tile(`คำถามใน ${data.days} วัน`, fmt(total), `สูงสุด ${fmt(peak.questions)} คำถาม (${shortDate(peak.day)})`),
       tile('วันนี้', fmt(today.questions), `เรียก AI ประมาณ ${fmt(today.ai_calls)} ครั้ง`),
-      tile('ตอบได้', pct(sum('answered'), asked), `${fmt(sum('answered'))} จาก ${fmt(asked)} คำถาม (ไม่นับคำทักทาย)`),
+      tile('ตอบได้', pct(sum('answered'), asked), `${fmt(sum('answered'))} จาก ${fmt(asked)} คำถาม (ไม่นับคำทักทายและที่ผู้ใช้กดหยุด)`),
       tile('ผู้ใช้กดว่า', `👍 ${fmt(sum('thumbs_up'))} · 👎 ${fmt(sum('thumbs_down'))}`, 'ตอบตรง · ตอบไม่ตรง'),
       tile('ระบบขัดข้อง', fmt(sum('errors')), sum('errors') ? 'ดูรายการด้านล่าง' : 'ไม่มี', sum('errors') ? 'warn' : '')),
     el('p', { class: 'quota-note', text: `จำนวนครั้งที่เรียก AI เป็นค่าประมาณ (ตอบ 1 คำถาม ≈ 2 ครั้ง) ใช้เทียบกับโควตาต่อวัน (RPD) ของ Gemini ที่ aistudio.google.com ซึ่งรีเซ็ตทุกวันเวลา 15:00 น.` }),
@@ -457,7 +459,7 @@ function routeBars(d, total) {
 
 function logLists(data) {
   const tabs = [
-    ['abstained', `บอตงดตอบ (${data.abstained.length})`, 'คำถามที่บอตไม่มีข้อมูลตอบ ถ้าเป็นเรื่องที่ควรตอบได้ ให้เพิ่มหรือแก้คู่มือ'],
+    ['abstained', `ไม่มีข้อมูลตอบ (${data.abstained.length})`, 'คำถามที่บอตงดตอบ หรือตอบว่าไม่พบข้อมูล ถ้าเป็นเรื่องที่ควรตอบได้ ให้เพิ่มหรือแก้คู่มือ'],
     ['disliked', `ผู้ใช้กดว่าไม่ตรง (${data.disliked.length})`, 'คำตอบที่ผู้ใช้กด 👎 ตรวจว่าคู่มือผิด ขาด หรือบอตเข้าใจคำถามผิด'],
     ['errors', `ระบบขัดข้อง (${data.errors.length})`, 'ส่วนใหญ่เกิดจากโควตา AI หมดหรือผู้ให้บริการไม่ว่าง'],
   ];
@@ -476,7 +478,10 @@ function logLists(data) {
         el('tbody', {}, ...rows.map(r => el('tr', { class: 'static' },
           el('td', { class: 'num', text: thaiDateTime(r.created_at) }),
           el('td', { text: r.question }),
-          el('td', { class: 'answer-cell', text: (statsTab === 'errors' ? r.error : r.answer) || '–' }))))))
+          el('td', { class: 'answer-cell' },
+            // Had evidence, but the AI said the answer was not in it (see NOT_FOUND in api/admin.js).
+            statsTab === 'abstained' && r.route !== 'abstain' ? [el('span', { class: 'badge', text: 'AI ตอบว่าไม่พบ' }), ' '] : null,
+            (statsTab === 'errors' ? r.error : r.answer) || '–'))))))
         : el('p', { class: 'empty', text: 'ไม่มีรายการในช่วงนี้' }),
     );
   };

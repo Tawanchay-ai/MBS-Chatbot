@@ -279,27 +279,93 @@ describe('structured (api) routes', () => {
     const handler = await load({ CHAT_LOGGING: 'off' });
     state.router = { route: 'api', api_backend: 'calendar', api_filters: { event: 'เปิดเรียน', academic_year: '2569' } };
     state.rowsByCall = url => (url.includes('event=ilike') ? [] : state.rows);
+    state.docs = [];
     const res = await ask(handler, { question: 'เปิดเรียนวันไหน' });
     const rest = calls.filter(c => c.url.includes('/rest/v1/academic_calendar'));
     assert.equal(rest.length, 2);
     assert.match(rest[0].url, /event=ilike/);
     assert.doesNotMatch(rest[1].url, /event=ilike/);
     assert.match(rest[1].url, /academic_year=eq\.2569/);
+    assert.equal(calls.some(c => c.url.endsWith('/rpc/match_handbook')), true, 'no exact row: the handbook is searched too');
     assert.equal(res.events.find(e => e.type === 'meta').route, 'api');
   });
 
-  test('no rows even after the retry -> abstain', async () => {
+  test('no rows even after the retry, and nothing in the handbook -> abstain', async () => {
     const handler = await load({ CHAT_LOGGING: 'off' });
     state.router = { route: 'api', api_backend: 'calendar', api_filters: { event: 'x' } };
     state.rows = [];
+    state.docs = [];
     const res = await ask(handler, { question: 'เปิดเรียนวันไหน' });
     assert.equal(text(res), ABSTAIN_TEXT);
     assert.equal(answerCalls().length, 0);
   });
 
+  test('no exact row: the handbook is searched too, and its sections join the table rows', async () => {
+    const handler = await load({ CHAT_LOGGING: 'off' });
+    state.router = { route: 'api', api_backend: 'contact', api_filters: { unit: 'สอบซ้อน' } };
+    state.rows = [{ id: 3, unit: 'ฝ่ายวิชาการ', phone: '043-719800' }];
+    state.rowsByCall = url => (url.includes('unit=ilike') ? [] : state.rows);
+    state.docs = [{ id: 9, content: 'ตารางสอบซ้อน ให้ยื่นคำร้องที่งานวิชาการ', heading: 'ตารางสอบซ้อน', source: '05-กรณีตารางสอบซ้อน', score: 0.9 }];
+    const res = await ask(handler, { question: 'วิชาสอบซ้อนกันติดต่อที่ไหน' });
+    assert.deepEqual(res.events.filter(e => e.type === 'step').map(e => e.key), ['router', 'db', 'docs', 'gate', 'answer']);
+    const meta = res.events.find(e => e.type === 'meta');
+    assert.equal(meta.route, 'hybrid');
+    assert.deepEqual(meta.backends, ['document', 'contact']);
+    assert.deepEqual(meta.evidence.map(e => e.kind), ['doc', 'api']);
+    // The Router gave no doc_query, so the question itself is searched.
+    assert.match(calls.find(c => c.url.includes('/embeddings')).body.input[0], /วิชาสอบซ้อนกันติดต่อที่ไหน/);
+    assert.match(answerCalls()[0].body.messages[0].content, /ยื่นคำร้องที่งานวิชาการ/);
+  });
+
+  test('an advisor question keeps its role when retrying, so lecturers of the other role never answer it', async () => {
+    const handler = await load({ CHAT_LOGGING: 'off' });
+    state.router = { route: 'api', api_backend: 'advisor', api_filters: { role: 'ที่ปรึกษา', major_name: 'การตลาด' } };
+    // Only lecturers of the other role exist: a query without the role would find them.
+    const responsible = [{ id: 1, role: 'อาจารย์ผู้รับผิดชอบหลักสูตร', major_name: 'การตลาด', advisor_name: 'อาจารย์ ก' }];
+    state.rowsByCall = url => (decodeURIComponent(url).includes('role=ilike.*ที่ปรึกษา*') ? [] : responsible);
+    state.docs = [];
+    const res = await ask(handler, { question: 'อาจารย์ที่ปรึกษาสาขาการตลาดมีใครบ้าง' });
+    const rest = calls.filter(c => c.url.includes('/rest/v1/advisors'));
+    assert.equal(rest.length, 2, 'exact query, then the retry without the programme');
+    for (const c of rest) assert.match(decodeURIComponent(c.url), /role=ilike\.\*ที่ปรึกษา\*/);
+    assert.equal(text(res), ABSTAIN_TEXT);
+    assert.equal(answerCalls().length, 0);
+  });
+
+  test('a course question with no match does not fetch unrelated courses', async () => {
+    const handler = await load({ CHAT_LOGGING: 'off' });
+    state.router = { route: 'api', api_backend: 'course', api_filters: { course_name: 'วิชาที่ไม่มี' } };
+    state.rows = [];
+    state.docs = [];
+    const res = await ask(handler, { question: 'วิชาที่ไม่มีเรียนอะไร' });
+    assert.equal(calls.filter(c => c.url.includes('/rest/v1/courses')).length, 1, 'no retry without the course name');
+    assert.equal(calls.some(c => c.url.endsWith('/rpc/match_handbook')), true, 'the handbook is searched instead');
+    assert.equal(text(res), ABSTAIN_TEXT);
+  });
+
+  test('quota error in the extra handbook search: answered from the rows if any, otherwise busy', async () => {
+    const prev = globalThis.fetch;
+    globalThis.fetch = async (url, init) => (String(url).includes('/embeddings') ? json(429, { error: 'quota' }) : prev(url, init));
+    try {
+      const handler = await load({ CHAT_LOGGING: 'off' });
+      state.router = { route: 'api', api_backend: 'calendar', api_filters: { event: 'เปิดเรียน' } };
+      state.rowsByCall = url => (url.includes('event=ilike') ? [] : state.rows);
+      const withRows = await ask(handler, { question: 'เปิดเรียนวันไหน' });
+      assert.equal(types(withRows).at(-1), 'done');
+      assert.equal(withRows.events.find(e => e.type === 'meta').route, 'api');
+      // Nothing found at all: "busy" rather than "not found" without searching.
+      const handler2 = await load({ CHAT_LOGGING: 'off' });
+      state.rowsByCall = null;
+      state.rows = [];
+      const empty = await ask(handler2, { question: 'เปิดเรียนวันไหน' });
+      assert.deepEqual(empty.events.at(-1), { type: 'error', code: 'busy' });
+    } finally { globalThis.fetch = prev; }
+  });
+
   test('database error is swallowed as "no evidence", not surfaced', async () => {
     const handler = await load({ CHAT_LOGGING: 'off' });
     state.router = { route: 'api', api_backend: 'program', api_filters: {} };
+    state.docs = [];
     const prev = globalThis.fetch;
     globalThis.fetch = async (url, init) => (String(url).includes('/rest/v1/programs') ? json(500, { message: 'pg internals' }) : prev(url, init));
     try {

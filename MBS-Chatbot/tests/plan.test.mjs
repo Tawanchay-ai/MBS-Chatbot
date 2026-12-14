@@ -141,9 +141,14 @@ describe('buildApiPath', () => {
     assert.equal(q.select, undefined);
   });
   test('textFilters:false drops ilike/any filters but keeps eq', () => {
-    const r = buildApiPath('course', { course_code: '1', keyword: 'k', major_name: 'm', degree_level: 'ปริญญาตรี' }, { textFilters: false });
-    assert.ok(!/course_code=|ilike|and=|course_name_th\.|keyword=/.test(r.path));
+    const r = buildApiPath('program', { major_name: 'm', major_code: 'bc', degree_level: 'ปริญญาตรี' }, { textFilters: false });
+    assert.ok(!/ilike|and=/.test(r.path));
+    assert.match(r.path, /major_code=eq\.bc/);
     assert.match(r.path, /degree_level=eq\./);
+  });
+  test('textFilters:false on courses gives no retry path: it would only list unrelated courses', () => {
+    assert.equal(buildApiPath('course', { course_name: 'x', degree_level: 'ปริญญาตรี' }, { textFilters: false }), null);
+    assert.ok(buildApiPath('course', { course_name: 'x' }));
   });
   test('textFilters:false uses limit 60 and list select when only eq remain', () => {
     const q = qs(buildApiPath('program', { major_name: 'x', degree_level: 'ปริญญาตรี' }, { textFilters: false }).path);
@@ -295,5 +300,17 @@ describe('advisor backend (lecturers)', () => {
     const { path } = buildApiPath('advisor', { major_name: 'การตลาด' });
     assert.match(path, /limit=60$/);
     assert.match(path, /or\(major_name\.ilike\.\*.+\*,program_name_en\.ilike\.\*.+\*\)/);
+  });
+  test('the retry without text filters keeps the role and drops the programme', () => {
+    const loose = decodeURIComponent(buildApiPath('advisor', { role: 'ที่ปรึกษา', major_name: 'การตลาด' }, { textFilters: false }).path);
+    assert.match(loose, /role=ilike\.\*ที่ปรึกษา\*/);
+    assert.doesNotMatch(loose, /major_name\.ilike|program_name_en/);
+  });
+  test('role wording is normalised to the two stored roles; other wording drops the filter', () => {
+    const role = r => decodeURIComponent(buildApiPath('advisor', { role: r }).path).match(/role=ilike\.\*([^*]*)\*/)?.[1] ?? null;
+    assert.equal(role('อาจารย์ที่ปรึกษา'), 'ที่ปรึกษา');
+    assert.equal(role('ผู้รับผิดชอบหลักสูตร'), 'ผู้รับผิดชอบหลักสูตร');
+    assert.equal(role('ประธานหลักสูตร'), 'ผู้รับผิดชอบหลักสูตร');
+    assert.equal(role('อาจารย์'), null);
   });
 });

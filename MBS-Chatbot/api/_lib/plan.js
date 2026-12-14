@@ -4,10 +4,21 @@ const ROUTES = new Set(['document', 'api', 'hybrid', 'chat', 'abstain']);
 const CHAT_KINDS = new Set(['greet', 'thanks', 'bye', 'about']);
 const MAX_API_ROWS = 60;
 
+// The two lecturer roles in the advisors table. The Router may word them differently
+// ("อาจารย์ที่ปรึกษา", "ประธานหลักสูตร"); wording that fits neither drops the filter instead of matching nothing.
+function advisorRole(value) {
+  if (/ที่ปรึกษา/.test(value)) return 'ที่ปรึกษา';
+  if (/รับผิดชอบ|ประธาน|ประจำหลักสูตร/.test(value)) return 'ผู้รับผิดชอบหลักสูตร';
+  return '';
+}
+
 // backend → table, allowed filters, ordering.
 // A filter is "eq", "ilike" (on the column of the same name) or { any: [columns] }: the value may appear in any of them.
 // limit: rows for a filtered question (default 5). list: columns for an unfiltered "list everything" question,
 // so long text columns don't flood the answer step.
+// When nothing matches, chat.js retries without the text filters (buildApiPath with textFilters: false):
+//   looseRetry: false skips that retry, keepOnRetry lists text filters the retry still applies.
+// normalize: { filter: fn } rewrites the Router's value before use; an empty result drops the filter.
 export const BACKENDS = {
   calendar: { table: 'academic_calendar', filters: { academic_year: 'eq', semester: 'eq', event: 'ilike' }, order: 'start_date.asc' },
   program: {
@@ -31,6 +42,8 @@ export const BACKENDS = {
     // A course list (e.g. all courses of one major) only needs codes and names.
     listWhen: ['major_name', 'degree_level'],
     list: 'id,degree_level,course_code,course_name_th,course_name_en,credits',
+    // 600+ courses: without the name or code the retry would only bring back unrelated courses.
+    looseRetry: false,
   },
   admission: { table: 'admissions', filters: { round_name: 'ilike', academic_year: 'eq' }, order: 'open_date.asc' },
   tcas: {
@@ -57,6 +70,9 @@ export const BACKENDS = {
     // The whole lecturer list is small, so a question gets every matching row (up to the global cap)
     // instead of a fixed few that could cut off advisors or responsible lecturers.
     limit: MAX_API_ROWS,
+    // Without the role, a retry would answer an advisor question with the responsible lecturers.
+    keepOnRetry: ['role'],
+    normalize: { role: advisorRole },
   },
   contact: { table: 'contacts', filters: { unit: 'ilike' }, order: 'unit.asc' },
 };
@@ -104,18 +120,22 @@ export function searchTerms(docQuery) {
 }
 
 // Builds a PostgREST path. Only whitelisted tables and columns can appear.
-// textFilters: false drops the text filters (used as a retry when wording doesn't match the data).
+// textFilters: false drops the text filters (used as a retry when wording doesn't match the data);
+// it returns null for a backend with looseRetry: false.
 export function buildApiPath(apiBackend, apiFilters, { textFilters = true } = {}) {
   const spec = BACKENDS[apiBackend];
   if (!spec) return null;
+  if (!textFilters && spec.looseRetry === false) return null;
   const parts = [];
   const anyGroups = [];
   const used = [];
   for (const [key, op] of Object.entries(spec.filters)) {
-    if (!textFilters && op !== 'eq') continue;
+    if (!textFilters && op !== 'eq' && !spec.keepOnRetry?.includes(key)) continue;
     const raw = apiFilters?.[key];
     if (raw === undefined || raw === null || String(raw).trim() === '') continue;
-    const value = String(raw).trim().slice(0, 60);
+    let value = String(raw).trim().slice(0, 60);
+    if (spec.normalize?.[key]) value = spec.normalize[key](value);
+    if (!value) continue;
     used.push(key);
     if (op === 'eq') {
       parts.push(`${key}=eq.${encodeURIComponent(value)}`);

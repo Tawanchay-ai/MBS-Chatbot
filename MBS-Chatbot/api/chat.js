@@ -205,7 +205,9 @@ export default async function handler(req, res) {
     let docs = [];
     let rows = [];
     let apiTable = '';
-    if (plan.needDoc) {
+    // busyIsError: on quota or provider overload, say "busy" rather than "not found" without searching.
+    // Off when table rows were already found, so the answer can still come from them.
+    async function searchDocs(busyIsError) {
       send({ type: 'step', key: 'docs' });
       try {
         // Embed the Router's keywords together with the original question, so details like "กี่วัน" are kept.
@@ -213,26 +215,35 @@ export default async function handler(req, res) {
         docs = await searchHandbook(vector, searchTerms(plan.docQuery), 6);
       } catch (err) {
         console.error('[chat] handbook search failed:', err.message);
-        // Quota or provider overload: say "busy" rather than answering "not found" without searching.
-        if (err.status === 429 || err.status === 503) throw err;
+        if (busyIsError && (err.status === 429 || err.status === 503)) throw err;
       }
     }
+    if (plan.needDoc) await searchDocs(true);
     if (plan.needApi) {
       send({ type: 'step', key: 'db' });
+      let exact = false;   // a row matched every filter the Router gave
       const built = buildApiPath(plan.apiBackend, plan.apiFilters);
       if (built) {
         apiTable = built.table;
         try {
           rows = await queryTable(built.path);
+          exact = rows.length > 0;
           // Wording in the question may not match the data (e.g. "เปิดเรียน" vs "เปิดภาคเรียน"):
           // retry without the text filters and let the answer step pick the right row.
-          if (!rows.length) {
+          // Some tables skip the retry or keep a filter (looseRetry, keepOnRetry in plan.js).
+          if (!exact) {
             const loose = buildApiPath(plan.apiBackend, plan.apiFilters, { textFilters: false });
-            if (loose.path !== built.path) rows = await queryTable(loose.path);
+            if (loose && loose.path !== built.path) rows = await queryTable(loose.path);
           }
         } catch (err) {
           console.error('[chat] database query failed:', err.message);
         }
+      }
+      // Nothing in the table matched the question itself: the handbook may still cover it
+      // (e.g. "สอบซ้อนติดต่อที่ไหน" is answered by the exam-conflict section, not by the contacts table).
+      if (!exact && !plan.needDoc) {
+        console.log('[chat] no exact table match, searching the handbook too');
+        await searchDocs(rows.length === 0);
       }
     }
 

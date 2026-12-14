@@ -243,6 +243,8 @@ create policy "admin read" on chat_logs for select to authenticated using (is_ad
 -- ai_calls = จำนวนครั้งที่เรียกโมเดลตอบโดยประมาณ (ใช้เทียบกับโควตา RPD ของ Gemini):
 --   ตอบจากคู่มือ/ตาราง = 2 ครั้ง (Router + ตอบ), งดตอบหรือขัดข้อง = 1 ครั้ง, ทักทายหรือตอบจาก cache = 0
 --   ผู้ใช้กดหยุด (route stopped) = 2 ครั้งถ้าเริ่มเขียนคำตอบแล้ว ไม่อย่างนั้น 1 ครั้ง
+-- answered = คำถามที่มีหลักฐานให้ตอบ (ผ่าน Evidence Gate) ไม่นับคำทักทายและที่ผู้ใช้กดหยุด
+--   (หน้า Admin หารด้วยจำนวนคำถามที่ไม่ใช่คำทักทายหรือกดหยุดเหมือนกัน)
 -- เพิ่มคอลัมน์ stopped (ธันวาคม 2569): ชนิดผลลัพธ์เปลี่ยน จึงต้อง drop ก่อน
 drop function if exists admin_daily_stats(int);
 create function admin_daily_stats(p_days int default 30)
@@ -265,7 +267,7 @@ as $$
     count(*) filter (where route = 'chat')::int,
     count(*) filter (where route = 'abstain')::int,
     count(*) filter (where route = 'error' or error is not null)::int,
-    count(*) filter (where gate_pass)::int,
+    count(*) filter (where gate_pass and route not in ('chat', 'stopped'))::int,
     count(*) filter (where cached)::int,
     count(*) filter (where feedback = 1)::int,
     count(*) filter (where feedback = -1)::int,
