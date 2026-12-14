@@ -20,11 +20,13 @@ async function check(res, what) {
 }
 
 // Hybrid search over handbook_chunks (see supabase/handbook.sql).
-export async function searchHandbook(embedding, terms, count = 4) {
+// signal (optional) cancels the request, e.g. when the chat's time limit runs out.
+export async function searchHandbook(embedding, terms, count = 4, { signal } = {}) {
   const res = await fetch(`${base()}/rpc/match_handbook`, {
     method: 'POST',
     headers: { ...headers(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ query_embedding: embedding, terms, match_count: count }),
+    signal,
   });
   return check(res, 'match_handbook');
 }
@@ -40,8 +42,8 @@ export async function rpc(name, args) {
 }
 
 // path comes from buildApiPath() and only names whitelisted tables and columns.
-export async function queryTable(path) {
-  const res = await fetch(`${base()}/${path}`, { headers: headers() });
+export async function queryTable(path, { signal } = {}) {
+  const res = await fetch(`${base()}/${path}`, { headers: headers(), signal });
   return check(res, path.split('?')[0]);
 }
 

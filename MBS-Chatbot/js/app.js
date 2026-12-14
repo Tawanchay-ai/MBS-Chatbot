@@ -223,16 +223,19 @@
     const label = t => `<span class="btn-label">${t}</span>`;
     return `
       <div class="answer">
-        <div class="meta-row">${chipsHTML(a)}${m.sample ? '<span class="sample-tag">ตัวอย่างข้อความ</span>' : ''}${m.stopped ? '<span class="stopped-tag">หยุดก่อนตอบจบ</span>' : ''}</div>
+        <div class="meta-row">${chipsHTML(a)}${m.sample ? '<span class="sample-tag">ตัวอย่างข้อความ</span>' : ''}${m.stopped ? '<span class="stopped-tag">หยุดก่อนตอบจบ</span>' : ''}${m.incomplete ? '<span class="stopped-tag">ตอบไม่จบ</span>' : ''}</div>
         ${bodyHTML(a)}
-        ${followHTML(a)}
+        ${m.incomplete ? '' : followHTML(a)}
+        ${m.incomplete ? `<div class="incomplete-note"><p>${esc(m.incomplete)}</p>${
+          m.id === lastBotId ? `<button class="retry-btn" type="button" data-retry="${m.id}">${icon('retry')}ส่งอีกครั้ง</button>` : ''}</div>` : ''}
       </div>
       <div class="foot-row">
         <div class="actions">
           <button class="icon-btn" type="button" data-copy="${m.id}" data-tip="คัดลอก" aria-label="คัดลอกคำตอบ">${icon('copy')}${label('คัดลอก')}</button>
+          ${m.incomplete ? '' /* an unfinished answer has no log row to rate */ : `
           <button class="icon-btn fb" type="button" data-fb="up" data-id="${m.id}" data-tip="ตอบตรงคำถาม" aria-label="ตอบตรงคำถาม" aria-pressed="${m.fb === 'up'}">${icon('up')}${label('ตรง')}</button>
-          <button class="icon-btn fb" type="button" data-fb="down" data-id="${m.id}" data-tip="ตอบไม่ตรงคำถาม" aria-label="ตอบไม่ตรงคำถาม" aria-pressed="${m.fb === 'down'}">${icon('down')}${label('ไม่ตรง')}</button>
-          ${m.id === lastBotId ? `<button class="icon-btn" type="button" data-retry="${m.id}" data-tip="ตอบใหม่" aria-label="ตอบคำถามนี้ใหม่">${icon('retry')}${label('ตอบใหม่')}</button>` : ''}
+          <button class="icon-btn fb" type="button" data-fb="down" data-id="${m.id}" data-tip="ตอบไม่ตรงคำถาม" aria-label="ตอบไม่ตรงคำถาม" aria-pressed="${m.fb === 'down'}">${icon('down')}${label('ไม่ตรง')}</button>`}
+          ${m.id === lastBotId && !m.incomplete ? `<button class="icon-btn" type="button" data-retry="${m.id}" data-tip="ตอบใหม่" aria-label="ตอบคำถามนี้ใหม่">${icon('retry')}${label('ตอบใหม่')}</button>` : ''}
         </div>
         <span class="time">ตอบใน ${m.secs.toFixed(1)} วินาที</span>
       </div>
@@ -270,7 +273,7 @@
         const secs = ((performance.now() - m.start) / 1000).toFixed(1);
         const status = m.steps[m.at] ? `${m.steps[m.at]}…` : 'กำลังอ่านคำถาม…';
         const bar = m.steps.map((_, i) => `<span class="${i < m.at ? 'done' : i === m.at ? 'now' : ''}"></span>`).join('');
-        return `<div class="msg bot">${AVATAR}<div class="bubble"><div class="progress">
+        return `<div class="msg bot">${AVATAR}<div class="bubble" data-mid="${m.id}"><div class="progress">
           <div class="progress-head"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><strong>${status}</strong><span data-elapsed>${secs} วินาที</span></div>
           ${bar ? `<div class="steps" aria-hidden="true">${bar}</div>` : ''}
         </div></div></div>`;
@@ -281,23 +284,39 @@
           <button class="retry-btn" type="button" data-retry="${m.id}">${icon('retry')}ส่งอีกครั้ง</button>
         </div></div></div>`;
       case 'streaming':
-        return `<div class="msg bot">${AVATAR}<div class="bubble"><div class="answer">
-          <div class="meta-row">${chipsHTML(m.data)}</div>${textToHTML(answerText(m.data))}<span class="caret" aria-hidden="true"></span>
-        </div></div></div>`;
+        return `<div class="msg bot">${AVATAR}<div class="bubble" data-mid="${m.id}">${streamingHTML(m)}</div></div>`;
       default:
         return `<div class="msg bot">${AVATAR}<div class="bubble" data-mid="${m.id}">${botHTML(m)}</div></div>`;
     }
   }
 
-  function render(keepScroll = false) {
+  // The answer being written: only this part of the chat is repainted while text streams in.
+  const streamingHTML = m => `<div class="answer">
+          <div class="meta-row">${chipsHTML(m.data)}</div>${textToHTML(answerText(m.data))}<span class="caret" aria-hidden="true"></span>
+        </div>`;
+
+  // Scrolling done by the page jumps at once: the pane's smooth scrolling would lag behind a streaming answer
+  // and look like the reader had scrolled away. (The jump-to-newest button still scrolls smoothly.)
+  function setScroll(top) {
+    chat.style.scrollBehavior = 'auto';
+    chat.scrollTop = top;
+    chat.style.scrollBehavior = '';
+  }
+  // The reader is at (or very near) the newest message, so new text may pull the view along.
+  const atBottom = () => chat.scrollHeight - chat.scrollTop - chat.clientHeight < 64;
+
+  // scroll: 'bottom' jumps to the newest message, 'keep' stays put,
+  // 'follow' goes to the bottom only if the reader was already there (they may have scrolled up to read).
+  function render(scroll = 'bottom') {
     // Before the first question: the welcome screen with topic cards. After it the greeting is not repeated.
     const fresh = messages.length === 1 && messages[0].role === 'welcome';
     const prevTop = chat.scrollTop;
+    const follow = scroll === 'bottom' || (scroll === 'follow' && atBottom());
     const lastBot = busy ? null : [...messages].reverse().find(m => m.role === 'bot');
     lastBotId = lastBot ? lastBot.id : null;
     document.body.classList.toggle('has-hero', fresh);
     chat.innerHTML = fresh ? heroHTML() : messages.filter(m => m.role !== 'welcome').map(messageHTML).join('');
-    chat.scrollTop = fresh ? 0 : keepScroll ? prevTop : chat.scrollHeight;
+    setScroll(fresh ? 0 : follow ? chat.scrollHeight : prevTop);
     updateToBottom();
   }
 
@@ -314,7 +333,7 @@
   function startEdit(id) {
     if (busy) return;
     editingId = id;
-    render(true);
+    render('keep');
     const box = chat.querySelector(`[data-edit-input="${id}"]`);
     if (!box) return;
     box.style.height = box.scrollHeight + 'px';
@@ -323,7 +342,7 @@
   }
   function cancelEdit() {
     editingId = null;
-    render(true);
+    render('keep');
   }
   // Sending an edited question drops it and everything after it, then asks the new text.
   function sendEdit(id) {
@@ -355,12 +374,22 @@
       .map(m => (m.role === 'user' ? { role: 'user', content: m.text } : { role: 'assistant', content: answerText(m.data) }));
   }
 
-  // Re-render at most once per animation frame while an answer streams in.
+  // While an answer streams in, its bubble is repainted at most once per animation frame. The rest of the chat
+  // is left alone, so the reader can scroll up and select text; the view follows only from the bottom.
   let frameQueued = false;
-  function renderSoon() {
+  function paintSoon(m) {
     if (frameQueued) return;
     frameQueued = true;
-    requestAnimationFrame(() => { frameQueued = false; render(); });
+    requestAnimationFrame(() => {
+      frameQueued = false;
+      if (m.role !== 'streaming' || !messages.includes(m)) return;   // already finished or replaced
+      const bubble = chat.querySelector(`.bubble[data-mid="${m.id}"]`);
+      if (!bubble) { render('follow'); return; }
+      const follow = atBottom();
+      bubble.innerHTML = streamingHTML(m);
+      if (follow) setScroll(chat.scrollHeight);
+      updateToBottom();
+    });
   }
 
   async function ask(text, preset, fresh = false) {
@@ -391,7 +420,7 @@
         clearInterval(tick);
       }
       streamMsg.data.text = full;
-      renderSoon();
+      paintSoon(streamMsg);
     };
 
     let next;
@@ -401,8 +430,8 @@
         history,
         fresh,
         signal: controller.signal,
-        onPlan: steps => { pending.steps = steps; render(); },
-        onStep: i => { pending.at = i; render(); },
+        onPlan: steps => { pending.steps = steps; render('follow'); },
+        onStep: i => { pending.at = i; render('follow'); },
         onMeta: m => { meta = m; },
         onDelta,
       });
@@ -424,14 +453,19 @@
           : null;
         announce('หยุดคำตอบแล้ว');
       } else {
-      const busyErr = err && err.message === 'busy';
-      next = {
-        id: pending.id, role: 'error', question: text, preset,
-        text: busyErr
+        const reason = err && err.message;
+        const errText = reason === 'busy'
           ? 'ตอนนี้มีคนถามพร้อมกันเยอะ รอสักครู่แล้วกดส่งอีกครั้ง'
-          : `ระบบตอบไม่ได้ในตอนนี้ กดส่งอีกครั้งได้เลย${KIOSK ? ' ถ้ายังไม่ได้ แจ้งเจ้าหน้าที่ที่บูธ' : ''}`,
-      };
-      announce(next.text);
+          : reason === 'timeout'
+            ? 'ใช้เวลาตอบนานเกินไป กดส่งอีกครั้งได้เลย'
+            : `ระบบตอบไม่ได้ในตอนนี้ กดส่งอีกครั้งได้เลย${KIOSK ? ' ถ้ายังไม่ได้ แจ้งเจ้าหน้าที่ที่บูธ' : ''}`;
+        // Text already written stays on screen, marked unfinished, with the resend button under it.
+        next = streamMsg && answerText(streamMsg.data).trim()
+          ? { id: pending.id, role: 'bot', question: text, preset,
+            data: { ...streamMsg.data, evidence: streamMsg.data.evidence || [], gate: streamMsg.data.gate || { pass: false, text: '' } },
+            secs: (performance.now() - pending.start) / 1000, incomplete: errText }
+          : { id: pending.id, role: 'error', question: text, preset, text: errText };
+        announce(next.role === 'bot' ? `คำตอบไม่จบ ${errText}` : errText);
       }
     } finally {
       clearInterval(tick);
@@ -447,7 +481,7 @@
     controller = null;
     busy = false;
     updateSend();
-    render();
+    render('follow');
     if (next && next.role === 'bot') saveChat();
   }
 

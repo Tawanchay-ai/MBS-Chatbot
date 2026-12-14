@@ -85,7 +85,7 @@
       } else if (evt.type === 'log') {
         logId = evt.id;
       } else if (evt.type === 'error') {
-        throw new Error(evt.code === 'busy' ? 'busy' : 'server');
+        throw new Error(evt.code === 'busy' || evt.code === 'timeout' ? evt.code : 'server');
       }
     };
 
@@ -107,7 +107,8 @@
         handle(evt);
       }
     }
-    if (!finished) throw new Error('server');
+    // A stream cut off before "done", or a finished one with no text, is shown as an error, never as an empty answer.
+    if (!finished || !answer.trim()) throw new Error('server');
     return { ...meta, text: answer, logId };
   }
 

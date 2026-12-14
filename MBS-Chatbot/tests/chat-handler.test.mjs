@@ -443,6 +443,18 @@ describe('caching', () => {
     assert.equal(answerCalls().length, 2);
   });
 
+  test('an unreadable Router reply is not cached: the same question asks the Router again', async () => {
+    const handler = await load({ CHAT_LOGGING: 'off' });
+    state.router = 'not an object';
+    await ask(handler, { question: 'ค่าเทอมเท่าไร' });
+    state.router = { route: 'document', doc_query: 'ค่าเทอม ปริญญาตรี' };
+    await ask(handler, { question: 'ค่าเทอมเท่าไร' });
+    assert.equal(routerCalls().length, 2, 'the fallback plan was not reused');
+    // a readable plan is cached as before
+    await ask(handler, { question: 'ค่าเทอมเท่าไร' });
+    assert.equal(routerCalls().length, 2);
+  });
+
   test('empty model answer is not cached', async () => {
     const handler = await load({ CHAT_LOGGING: 'off' });
     state.answer = ['   '];
@@ -505,6 +517,25 @@ describe('logging (CHAT_LOGGING)', () => {
     assert.equal(res.events.at(-1).type, 'done');
   });
 
+  test('the log row has how long each step took, so slow answers can be traced to one step', async () => {
+    const handler = await load();
+    state.router = { route: 'hybrid', api_backend: 'calendar', api_filters: {}, doc_query: 'ลงทะเบียน' };
+    await ask(handler, { question: 'ลงทะเบียนเรียนวันไหน' });
+    const log = logCalls()[0].body;
+    assert.deepEqual(Object.keys(log.p_timings).sort(), ['answer', 'db', 'docs', 'router', 'total']);
+    for (const ms of Object.values(log.p_timings)) assert.ok(Number.isInteger(ms) && ms >= 0);
+    assert.equal(log.p_timings.total, log.p_latency_ms);
+  });
+
+  test('steps that did not run are not in the timings (greeting, cached answer)', async () => {
+    const handler = await load();
+    await ask(handler, { question: 'สวัสดีครับ' });
+    assert.deepEqual(Object.keys(logCalls()[0].body.p_timings), ['total']);
+    await ask(handler, { question: 'ค่าเทอมเท่าไร' });
+    await ask(handler, { question: 'ค่าเทอมเท่าไร' });
+    assert.deepEqual(Object.keys(logCalls()[2].body.p_timings), ['total']);
+  });
+
   test('CHAT_LOGGING=off skips the rpc call and the log event', async () => {
     const handler = await load({ CHAT_LOGGING: 'off' });
     const res = await ask(handler, { question: 'ค่าเทอมเท่าไร' });
@@ -558,6 +589,18 @@ describe('error mapping', () => {
     assert.ok(b.p_error.length <= 'server: '.length + 200);
   });
 
+  test('an empty AI answer ends with an error event and is logged as an error, not as an answer', async () => {
+    const handler = await load();
+    state.answer = ['   '];
+    const res = await ask(handler, { question: 'ค่าเทอมเท่าไร' });
+    assert.deepEqual(res.events.at(-1), { type: 'error', code: 'server' });
+    assert.ok(!types(res).includes('done'));
+    const log = logCalls().at(-1).body;
+    assert.equal(log.p_route, 'error');
+    assert.equal(log.p_gate_pass, false);
+    assert.match(log.p_error, /^server: .*no text/);
+  });
+
   test('provider 429 -> busy', async () => {
     const handler = await load({ CHAT_LOGGING: 'off' });
     state.routerStatus = 429;
@@ -609,6 +652,71 @@ describe('error mapping', () => {
     assert.deepEqual(log.p_backends, ['document']);
     assert.equal(log.p_gate_pass, true);
     assert.equal(log.p_evidence_count, 1);
+  });
+
+  // A fetch stub whose matching request never answers until its signal aborts (a stalled provider).
+  function stall(match, firstPiece) {
+    const prev = globalThis.fetch;
+    let seen = null;
+    globalThis.fetch = async (url, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : undefined;
+      if (!match(String(url), body)) return prev(url, init);
+      seen = init.signal;
+      calls.push({ url: String(url), method: 'POST', headers: init.headers, body });
+      if (!firstPiece) {
+        return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(init.signal.reason)));
+      }
+      const enc = new TextEncoder();
+      return new Response(new ReadableStream({
+        start(c) {
+          c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: firstPiece } }] })}\n\n`));
+          init.signal?.addEventListener('abort', () => c.error(init.signal.reason));
+        },
+      }), { status: 200 });
+    };
+    return { restore: () => { globalThis.fetch = prev; }, signal: () => seen };
+  }
+
+  test('an answer still running at CHAT_TIMEOUT_SEC is stopped: the user gets "timeout", the log keeps the partial text', async () => {
+    const handler = await load({ CHAT_TIMEOUT_SEC: '0.05' });
+    const s = stall((url, body) => url.includes('chat/completions') && body?.stream, 'ค่าเทอม ');
+    let res;
+    try { res = await ask(handler, { question: 'ค่าเทอมเท่าไร' }); } finally { s.restore(); }
+    assert.equal(s.signal().aborted, true, 'the AI request was cancelled');
+    assert.deepEqual(res.events.at(-1), { type: 'error', code: 'timeout' });
+    assert.ok(!types(res).includes('done'));
+    assert.ok(res.ended);
+    const log = logCalls().at(-1).body;
+    assert.equal(log.p_route, 'error');
+    assert.match(log.p_error, /^timeout: /);
+    assert.equal(log.p_answer, 'ค่าเทอม ');
+    assert.equal(log.p_gate_pass, false);
+    assert.ok(log.p_timings.answer >= 0);
+  });
+
+  test('the deadline covers the Router too', async () => {
+    const handler = await load({ CHAT_TIMEOUT_SEC: '0.05' });
+    const s = stall((url, body) => url.includes('chat/completions') && !body?.stream);
+    let res;
+    try { res = await ask(handler, { question: 'ค่าเทอมเท่าไร' }); } finally { s.restore(); }
+    assert.equal(s.signal()?.aborted, true);
+    assert.deepEqual(res.events.at(-1), { type: 'error', code: 'timeout' });
+    assert.match(logCalls().at(-1).body.p_error, /^timeout: /);
+  });
+
+  test('the deadline covers the handbook search and the database too', async () => {
+    for (const [match, router] of [
+      [url => url.includes('/rpc/match_handbook'), { route: 'document', doc_query: 'ค่าเทอม' }],
+      [url => url.includes('/rest/v1/academic_calendar'), { route: 'api', api_backend: 'calendar', api_filters: { semester: 1 } }],
+    ]) {
+      const handler = await load({ CHAT_TIMEOUT_SEC: '0.05', CHAT_LOGGING: 'off' });
+      state.router = router;
+      const s = stall(match);
+      let res;
+      try { res = await ask(handler, { question: 'คำถามที่ค้างอยู่' }); } finally { s.restore(); }
+      assert.equal(s.signal()?.aborted, true, JSON.stringify(router));
+      assert.deepEqual(res.events.at(-1), { type: 'error', code: 'timeout' });
+    }
   });
 
   test('a finished answer does not abort anything when the connection closes afterwards', async () => {

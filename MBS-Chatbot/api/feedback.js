@@ -1,6 +1,7 @@
 // POST /api/feedback  { id: "<chat_logs uuid>", value: 1 | -1 | 0 }
 // Records 👍 (1), 👎 (-1) or clears the vote (0) for one answer.
 import { rpc } from './_lib/supabase.js';
+import { jsonBody } from './_lib/http.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -13,13 +14,10 @@ export default async function handler(req, res) {
     return;
   }
 
-  let body = req.body;
-  if (typeof body === 'string') {
-    try { body = JSON.parse(body); } catch { body = {}; }
-  }
-  const id = String(body?.id || '');
+  const body = jsonBody(req);
+  const id = String(body.id || '');
   // Only the numbers 1, -1 and 0 (or the same as text, e.g. "1"); null, "" and other values are rejected.
-  const raw = body?.value;
+  const raw = body.value;
   const value = typeof raw === 'number' ? raw : (typeof raw === 'string' && /^-?[01]$/.test(raw) ? Number(raw) : NaN);
   if (!UUID.test(id) || ![1, -1, 0].includes(value)) {
     res.statusCode = 400;

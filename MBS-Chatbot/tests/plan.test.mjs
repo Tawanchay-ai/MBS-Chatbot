@@ -1,6 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { BACKENDS, buildApiPath, planQuestion, searchTerms, evidenceGate } from '../api/_lib/plan.js';
+import { ROUTER_SYSTEM } from '../api/_lib/prompts.js';
 import { TABLES } from '../api/_lib/admin-tables.js';
 
 const qs = path => Object.fromEntries(path.split('?')[1].split('&').map(p => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)]));
@@ -42,10 +43,11 @@ describe('buildApiPath', () => {
     assert.match(r.path, /semester=eq\.1/);
     assert.match(r.path, /order=start_date\.asc/);
   });
-  test('eq value is URL-encoded (Thai, spaces, &)', () => {
+  test('eq value is URL-encoded (Thai); normalising leaves no raw space or & in it', () => {
     const r = buildApiPath('program', { degree_level: 'ปริญญาตรี & x' });
-    assert.ok(r.path.includes(`degree_level=eq.${encodeURIComponent('ปริญญาตรี & x')}`));
+    assert.ok(r.path.includes(`degree_level=eq.${encodeURIComponent('ปริญญาตรี')}&`));
     assert.ok(!r.path.includes(' '));
+    assert.equal(r.path.split('&').filter(p => p.startsWith('degree_level=')).length, 1);
   });
   test('ilike filter wraps in wildcards', () => {
     const r = buildApiPath('calendar', { event: 'สอบ' });
@@ -80,7 +82,7 @@ describe('buildApiPath', () => {
     const r = buildApiPath('calendar', { event: 'a'.repeat(100) });
     assert.ok(r.path.includes(`ilike.*${'a'.repeat(60)}*`));
     assert.ok(!r.path.includes('a'.repeat(61)));
-    const e = buildApiPath('calendar', { academic_year: 'b'.repeat(100) });
+    const e = buildApiPath('program', { major_code: 'b'.repeat(100) });
     assert.ok(e.path.includes(`eq.${'b'.repeat(60)}&`) || e.path.includes(`eq.${'b'.repeat(60)}`));
     assert.ok(!e.path.includes('b'.repeat(61)));
   });
@@ -223,6 +225,29 @@ describe('planQuestion', () => {
   test('JSON array at top level ignored', () => {
     assert.equal(planQuestion('[1,2]', 'q').route, 'document');
   });
+  test('a readable plan is not a fallback; unreadable output or a missing/unknown route is', () => {
+    // chat.js keeps only real plans in its cache, so a one-off bad Router reply is not reused for 10 minutes.
+    assert.equal(planQuestion('{"route":"document","doc_query":"x"}', 'q').fallback, false);
+    assert.equal(planQuestion('{"route":"api","api_backend":"calendar"}', 'q').fallback, false);
+    for (const bad of ['garbage {', '', null, '[1,2]', '{"route":"zzz"}', '{"doc_query":"x"}']) {
+      assert.equal(planQuestion(bad, 'q').fallback, true, String(bad));
+    }
+  });
+});
+
+describe('GE slang in the handbook search phrase', () => {
+  test('the Router is told that จีอี / GE means วิชาศึกษาทั่วไป', () => {
+    assert.match(ROUTER_SYSTEM, /จีอี/);
+    assert.match(ROUTER_SYSTEM, /"จีอี"[^\n]*ศึกษาทั่วไป/);
+  });
+
+  test('a search phrase the Router left as "จีอี" or "GE" is searched as ศึกษาทั่วไป', () => {
+    const plan = planQuestion('{"route":"document","api_backend":"none","api_filters":{},"doc_query":"สอบจีอีชนกัน ติดต่อ"}');
+    assert.equal(plan.docQuery, 'สอบ ศึกษาทั่วไป ชนกัน ติดต่อ');
+    assert.ok(searchTerms(plan.docQuery).includes('ศึกษาทั่วไป'));
+    // also when the Router's reply could not be read and the question itself is searched
+    assert.equal(planQuestion('???', 'วิชา GE ลงยังไง').docQuery, 'วิชา ศึกษาทั่วไป ลงยังไง');
+  });
 });
 
 describe('searchTerms', () => {
@@ -314,3 +339,76 @@ describe('advisor backend (lecturers)', () => {
     assert.equal(role('อาจารย์'), null);
   });
 });
+
+describe('filter values are rewritten to the stored format', () => {
+  const filters = (backend, f) => Object.fromEntries(
+    buildApiPath(backend, f).path.split('?')[1].split('&')
+      .map(p => [p.slice(0, p.indexOf('=')), decodeURIComponent(p.slice(p.indexOf('=') + 1))])
+      .filter(([k]) => !['select', 'order', 'limit'].includes(k)));
+
+  test('semester "2/2569" becomes semester 2 of academic year 2569', () => {
+    assert.deepEqual(filters('calendar', { semester: '2/2569' }), { academic_year: 'eq.2569', semester: 'eq.2' });
+    assert.deepEqual(filters('calendar', { semester: 'ภาคเรียนที่ 1/69' }), { academic_year: 'eq.2569', semester: 'eq.1' });
+    // a year the Router gave on its own is kept
+    assert.deepEqual(filters('calendar', { semester: '2/2569', academic_year: '2568' }), { academic_year: 'eq.2568', semester: 'eq.2' });
+    // the same pattern in the year field
+    assert.deepEqual(filters('calendar', { academic_year: '2/2569' }), { academic_year: 'eq.2569', semester: 'eq.2' });
+  });
+
+  test('semester wording becomes 1, 2 or 3; anything else drops the filter instead of a database error', () => {
+    const sem = v => filters('calendar', { semester: v }).semester ?? null;
+    assert.equal(sem('ภาคเรียนที่ 2'), 'eq.2');
+    assert.equal(sem('เทอม 1'), 'eq.1');
+    assert.equal(sem(3), 'eq.3');
+    assert.equal(sem('ภาคฤดูร้อน'), 'eq.3');
+    assert.equal(sem('ภาคต้น'), 'eq.1');
+    assert.equal(sem('ภาคปลาย'), 'eq.2');
+    assert.equal(sem('๒'), 'eq.2');
+    for (const bad of ['เทอมนี้', '5', '2569', 'abc']) assert.equal(sem(bad), null, bad);
+  });
+
+  test('academic years are Thai (พ.ศ.): CE years and two-digit years are converted', () => {
+    const year = (backend, v) => filters(backend, { academic_year: v }).academic_year ?? null;
+    assert.equal(year('calendar', '2569'), 'eq.2569');
+    assert.equal(year('calendar', 'ปีการศึกษา 2569'), 'eq.2569');
+    assert.equal(year('calendar', 2026), 'eq.2569');
+    assert.equal(year('tcas', 'ปี 70'), 'eq.2570');
+    assert.equal(year('admission', '๒๕๗๐'), 'eq.2570');
+    for (const bad of ['ปีนี้', '12345', '1']) assert.equal(year('calendar', bad), null, bad);
+  });
+
+  test('degree level wording becomes ปริญญาตรี, ปริญญาโท or ปริญญาเอก', () => {
+    const level = (backend, v) => filters(backend, { degree_level: v }).degree_level ?? null;
+    for (const v of ['ป.โท', 'ปโท', 'โท', 'ปริญญาโท', 'Master', 'MBA', 'มหาบัณฑิต']) assert.equal(level('program', v), 'eq.ปริญญาโท', v);
+    for (const v of ['ป.เอก', 'เอก', 'ปริญญาเอก', 'PhD', 'Ph.D.', 'ดุษฎีบัณฑิต']) assert.equal(level('program', v), 'eq.ปริญญาเอก', v);
+    for (const v of ['ป.ตรี', 'ตรี', 'ปริญญาตรี', 'bachelor']) assert.equal(level('course', v), 'eq.ปริญญาตรี', v);
+    assert.equal(level('advisor', 'ป. โท'), 'eq.ปริญญาโท');
+    // "graduate" covers both master and doctoral degrees: no filter rather than a wrong one
+    for (const v of ['บัณฑิตศึกษา', 'graduate', 'อะไรก็ได้']) assert.equal(level('program', v), null, v);
+  });
+
+  test('year level keeps only the year number', () => {
+    const yl = v => filters('advisor', { year_level: v }).year_level ?? null;
+    assert.equal(yl('ปี 1'), 'eq.1');
+    assert.equal(yl('ชั้นปีที่ 2'), 'eq.2');
+    assert.equal(yl(4), 'eq.4');
+    assert.equal(yl('ปีสุดท้าย'), null);
+  });
+
+  test('course filters read GE slang ("จีอี", "GE") as ศึกษาทั่วไป, the word the course data uses', () => {
+    const url = decodeURIComponent(buildApiPath('course', { major_name: 'จีอี' }).path);
+    assert.match(url, /majors\.ilike\.\*ศึกษาทั่วไป\*/);
+    assert.match(decodeURIComponent(buildApiPath('course', { keyword: 'วิชา GE' }).path), /\.ilike\.\*วิชา ศึกษาทั่วไป\*/);
+    // words that only contain the letters g-e are not GE
+    assert.match(decodeURIComponent(buildApiPath('course', { keyword: 'change' }).path), /\.ilike\.\*change\*/);
+  });
+
+  test('programme codes are lower case; course codes keep digits only', () => {
+    assert.equal(filters('program', { major_code: ' BC ' }).major_code, 'eq.bc');
+    assert.equal(filters('course', { course_code: 'รหัส 0900-102' }).course_code, 'ilike.*0900102*');
+    assert.equal(filters('course', { course_code: '๐๙๐๐๑๐๒' }).course_code, 'ilike.*0900102*');
+    // a value with no digits at all is kept, so it still matches nothing instead of listing every course
+    assert.equal(filters('course', { course_code: 'บัญชี' }).course_code, 'ilike.*บัญชี*');
+  });
+});
+

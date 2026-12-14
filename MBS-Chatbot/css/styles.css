@@ -247,6 +247,13 @@ body.kiosk .sample.follow { font-size: .95rem; padding: 10px 16px; }
 }
 .answer.error { border-color: var(--warn); background: var(--warn-soft); box-shadow: none; }
 .answer.error p { margin-bottom: 10px; }
+/* An answer cut off by an error: the text so far stays above this note. */
+.incomplete-note {
+  margin-top: 12px; padding: 12px 14px;
+  border: 1px solid var(--warn); border-radius: var(--r-md); background: var(--warn-soft);
+}
+.incomplete-note p { margin: 0 0 10px; }
+.incomplete-note p:last-child { margin-bottom: 0; }
 .caret {
   display: inline-block; width: 7px; height: 1.1em; margin-left: 2px;
   vertical-align: text-bottom; background: var(--accent); border-radius: 1px;

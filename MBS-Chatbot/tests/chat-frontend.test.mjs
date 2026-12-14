@@ -195,12 +195,24 @@ describe('MbsAPI live mode', () => {
   test('stream error events map to busy / server', async () => {
     const mk = code => makeWindow('live', async () => ndjson([{ type: 'error', code }]));
     await assert.rejects(mk('busy').MbsAPI.ask('q', { onPlan: noop, onStep: noop }), { message: 'busy' });
+    await assert.rejects(mk('timeout').MbsAPI.ask('q', { onPlan: noop, onStep: noop }), { message: 'timeout' });
     await assert.rejects(mk('server').MbsAPI.ask('q', { onPlan: noop, onStep: noop }), { message: 'server' });
+    await assert.rejects(mk('something-new').MbsAPI.ask('q', { onPlan: noop, onStep: noop }), { message: 'server' });
   });
 
   test('stream that ends without "done" is an error', async () => {
     const win = makeWindow('live', async () => ndjson([{ type: 'delta', text: 'partial' }]));
     await assert.rejects(win.MbsAPI.ask('q', { onPlan: noop, onStep: noop }), { message: 'server' });
+  });
+
+  test('a stream that finishes without any answer text is an error, not an empty answer', async () => {
+    for (const deltas of [[], [{ type: 'delta', text: '  \n ' }]]) {
+      const win = makeWindow('live', async () => ndjson([
+        { type: 'meta', route: 'document', backends: ['document'], evidence: [], gate: { pass: true, text: '' } },
+        ...deltas, { type: 'done' },
+      ]));
+      await assert.rejects(win.MbsAPI.ask('q', { onPlan: noop, onStep: noop }), { message: 'server' });
+    }
   });
 
   test('blank lines are skipped; defaults apply when meta is missing', async () => {

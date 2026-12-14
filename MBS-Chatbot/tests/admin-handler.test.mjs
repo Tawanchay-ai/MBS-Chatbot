@@ -60,7 +60,7 @@ describe('request gating', () => {
     assert.equal((await call(null)).status, 400);
   });
   test('protected actions without a bearer token -> 401, no fetch', async () => {
-    for (const action of ['rows', 'insert', 'update', 'remove', 'docs', 'saveDoc', 'removeDoc', 'exportDocs', 'stats', 'pdfUpload', 'draftRun']) {
+    for (const action of ['rows', 'insert', 'update', 'remove', 'docs', 'saveDoc', 'removeDoc', 'exportDocs', 'exportRows', 'stats', 'pdfUpload', 'draftRun']) {
       const r = await call({ action, table: 'contacts' }, { token: '' });
       assert.equal(r.status, 401, action);
       assert.equal(r.json.error, 'expired');
@@ -92,13 +92,26 @@ describe('input validation (before any network call)', () => {
     }
     assert.equal(calls.length, 0);
   });
+  test('exportRows rejects unknown tables and bad page cursors', async () => {
+    for (const table of ['users', 'handbook_docs', 'chat_logs', '', undefined, 'constructor']) {
+      const r = await call({ action: 'exportRows', table });
+      assert.equal(r.status, 400, String(table));
+      assert.equal(r.json.error, 'invalid', String(table));
+    }
+    for (const after of [0, -5, 1.5, 'x', 'abc', [1]]) {
+      const r = await call({ action: 'exportRows', table: 'contacts', after });
+      assert.equal(r.status, 400, JSON.stringify(after));
+      assert.equal(r.json.error, 'invalid', JSON.stringify(after));
+    }
+    assert.equal(calls.length, 0);
+  });
   test('insert validates the row (missing required, bad types)', async () => {
     assert.equal((await call({ action: 'insert', table: 'contacts', row: {} })).status, 400);
     assert.equal((await call({ action: 'insert', table: 'contacts', row: { unit: 'u', email: 'bad' } })).status, 400);
     assert.equal(calls.length, 0);
   });
   test('update/remove reject bad ids', async () => {
-    for (const bad of [0, -1, 1.5, 'x', null, undefined]) {
+    for (const bad of [0, -1, 1.5, 'x', null, undefined, true, [2], '2abc', '']) {
       assert.equal((await call({ action: 'update', table: 'contacts', id: bad, row: { phone: '1' } })).status, 400, `update ${bad}`);
       assert.equal((await call({ action: 'remove', table: 'contacts', id: bad })).status, 400, `remove ${bad}`);
     }
@@ -268,8 +281,33 @@ describe('with stubbed Supabase', () => {
     responder = url => json(200, url.includes('rpc/admin_daily_stats') ? [] : []);
     await call({ action: 'stats', days: 7 });
     const lists = calls.filter(c => c.url.includes('/rest/v1/chat_logs?')).map(c => decodeURIComponent(c.url));
-    assert.equal(lists.length, 3);
+    assert.equal(lists.length, 4);
     assert.ok(lists.some(u => u.includes('&or=(route.eq.abstain,and(gate_pass.is.true,answer.ilike.*ไม่พบข้อมูล*))&')), lists.join('\n'));
+  });
+  test('stats: the slowest answers come with their step timings (greetings, stopped and cached ones left out)', async () => {
+    responder = url => json(200, url.includes('rpc/admin_daily_stats') ? [] : [{ question: 'q', latency_ms: 18000, timings: { router: 1000, answer: 16000 } }]);
+    const r = await call({ action: 'stats', days: 7 });
+    assert.deepEqual(r.json.slow, [{ question: 'q', latency_ms: 18000, timings: { router: 1000, answer: 16000 } }]);
+    const slow = calls.map(c => decodeURIComponent(c.url)).find(u => u.includes('order=latency_ms.desc'));
+    assert.ok(slow, 'a query ordered by latency');
+    assert.match(slow, /select=[^&]*\btimings\b/);
+    assert.match(slow, /&cached=is\.false&/);
+    assert.match(slow, /&route=not\.in\.\(chat,stopped\)&/);
+    assert.match(slow, /&created_at=gte\./);
+  });
+  test('exportRows: every column, by id, one page at a time; next is the last id until a page comes back empty', async () => {
+    responder = () => json(200, [{ id: 3, unit: 'A' }, { id: 8, unit: 'B' }]);
+    const first = await call({ action: 'exportRows', table: 'contacts' }, { token: 'abc' });
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.json, { rows: [{ id: 3, unit: 'A' }, { id: 8, unit: 'B' }], next: 8 });
+    assert.equal(calls[0].url, 'https://stub.supabase.test/rest/v1/contacts?select=*&order=id.asc&limit=500');
+    assert.equal(calls[0].headers.Authorization, 'Bearer abc');
+
+    // The next page starts after the last id, so a row added or removed meanwhile cannot shift the pages.
+    responder = () => json(200, []);
+    const last = await call({ action: 'exportRows', table: 'courses', after: '8' });
+    assert.deepEqual(last.json, { rows: [], next: null });
+    assert.equal(calls[1].url, 'https://stub.supabase.test/rest/v1/courses?select=*&order=id.asc&limit=500&id=gt.8');
   });
   test('removeDoc: false -> 404, true -> ok', async () => {
     responder = () => json(200, false);

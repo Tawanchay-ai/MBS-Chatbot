@@ -1,6 +1,7 @@
 // Admin page (/admin): edit the chatbot's database tables and handbook.
 // Talks only to /api/admin; the login token stays in this browser tab (sessionStorage).
 import { chunkDoc, docTitle, PLACEHOLDER } from './handbook-chunks.js';
+import { backupFiles } from './table-backup.js';
 
 const $ = sel => document.querySelector(sel);
 const el = (tag, attrs = {}, ...children) => {
@@ -257,6 +258,10 @@ async function renderTable(name) {
     el('div', { class: 'page-head' },
       el('div', {}, el('h1', { text: spec.label }), el('p', { text: `${TABLE_HELP[name] || ''} · ${rows.length} แถว · แก้แล้วแชตบอตใช้ข้อมูลใหม่ทันที` })),
       el('div', { class: 'toolbar' }, search,
+        el('button', {
+          class: 'btn', type: 'button', text: BACKUP_LABEL, onclick: e => exportTables(e.currentTarget),
+          title: 'ดาวน์โหลดข้อมูลทุกตาราง พร้อมไฟล์ SQL สำหรับกู้คืน ควรกดก่อนรัน seed_real.sql ซึ่งลบข้อมูลที่แก้ในหน้านี้',
+        }),
         el('button', { class: 'btn primary', type: 'button', text: '+ เพิ่มแถว', onclick: () => editRow(name, null, () => renderTable(name)) }))),
     el('div', { class: 'card table-wrap' },
       el('table', { class: 'data' },
@@ -457,31 +462,48 @@ function routeBars(d, total) {
     el('span', { class: 'hb-num', text: `${fmt(n)} (${pct(n, total)})` }))));
 }
 
+// Steps of one answer as logged by api/chat.js (chat_logs.timings, milliseconds).
+const STEP_NAMES = [['router', 'เข้าใจคำถาม'], ['docs', 'ค้นคู่มือ'], ['db', 'ค้นตาราง'], ['answer', 'เขียนคำตอบ']];
+const secs = ms => `${(ms / 1000).toFixed(1)} วิ`;
+function timingText(r) {
+  const steps = STEP_NAMES.filter(([k]) => Number.isFinite(r.timings?.[k])).map(([k, name]) => `${name} ${secs(r.timings[k])}`);
+  // Rows logged before step times were kept have the total only.
+  return steps.length ? steps.join(' · ') : 'ไม่มีเวลาแยกขั้น (บันทึกก่อนเริ่มเก็บ)';
+}
+
 function logLists(data) {
+  const slow = data.slow || [];
   const tabs = [
-    ['abstained', `ไม่มีข้อมูลตอบ (${data.abstained.length})`, 'คำถามที่บอตงดตอบ หรือตอบว่าไม่พบข้อมูล ถ้าเป็นเรื่องที่ควรตอบได้ ให้เพิ่มหรือแก้คู่มือ'],
-    ['disliked', `ผู้ใช้กดว่าไม่ตรง (${data.disliked.length})`, 'คำตอบที่ผู้ใช้กด 👎 ตรวจว่าคู่มือผิด ขาด หรือบอตเข้าใจคำถามผิด'],
-    ['errors', `ระบบขัดข้อง (${data.errors.length})`, 'ส่วนใหญ่เกิดจากโควตา AI หมดหรือผู้ให้บริการไม่ว่าง'],
+    ['abstained', `ไม่มีข้อมูลตอบ (${data.abstained.length})`, 'คำถามที่บอตงดตอบ หรือตอบว่าไม่พบข้อมูล ถ้าเป็นเรื่องที่ควรตอบได้ ให้เพิ่มหรือแก้คู่มือ (ล่าสุด 50 รายการในช่วงที่เลือก)'],
+    ['disliked', `ผู้ใช้กดว่าไม่ตรง (${data.disliked.length})`, 'คำตอบที่ผู้ใช้กด 👎 ตรวจว่าคู่มือผิด ขาด หรือบอตเข้าใจคำถามผิด (ล่าสุด 50 รายการในช่วงที่เลือก)'],
+    ['errors', `ระบบขัดข้อง (${data.errors.length})`, 'ส่วนใหญ่เกิดจากโควตา AI หมดหรือผู้ให้บริการไม่ว่าง (ล่าสุด 50 รายการในช่วงที่เลือก)'],
+    ['slow', `ตอบช้า (${slow.length})`, 'คำถามที่ใช้เวลานานที่สุด 20 รายการในช่วงที่เลือก แยกเวลาแต่ละขั้น ถ้าช้าที่ "เขียนคำตอบ" มักเป็นเพราะคำตอบยาวหรือ AI ไม่ว่าง'],
   ];
   const box = el('section', { class: 'card logs' });
   const draw = () => {
     const [, , help] = tabs.find(([k]) => k === statsTab);
-    const rows = data[statsTab];
+    const rows = statsTab === 'slow' ? slow : data[statsTab];
+    const third = { errors: 'สาเหตุ', slow: 'ใช้เวลา' }[statsTab] || 'คำตอบของบอต';
+    const detail = r => {
+      if (statsTab === 'slow') return [el('b', { text: secs(r.latency_ms) }), ' ', el('span', { class: 'muted', text: timingText(r) })];
+      return [
+        // Had evidence, but the AI said the answer was not in it (see NOT_FOUND in api/admin.js).
+        statsTab === 'abstained' && r.route !== 'abstain' ? [el('span', { class: 'badge', text: 'AI ตอบว่าไม่พบ' }), ' '] : null,
+        (statsTab === 'errors' ? r.error : r.answer) || '–',
+      ];
+    };
     box.replaceChildren(
       el('div', { class: 'seg', role: 'tablist' }, ...tabs.map(([k, label]) => el('button', {
         class: 'btn small', type: 'button', role: 'tab', 'aria-selected': String(k === statsTab), text: label,
         onclick: () => { statsTab = k; draw(); },
       }))),
-      el('p', { class: 'muted', text: `${help} (ล่าสุด 50 รายการในช่วงที่เลือก)` }),
+      el('p', { class: 'muted', text: help }),
       rows.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'data' },
-        el('thead', {}, el('tr', {}, el('th', { text: 'เวลา' }), el('th', { text: 'คำถาม' }), el('th', { text: statsTab === 'errors' ? 'สาเหตุ' : 'คำตอบของบอต' }))),
+        el('thead', {}, el('tr', {}, el('th', { text: 'เวลา' }), el('th', { text: 'คำถาม' }), el('th', { text: third }))),
         el('tbody', {}, ...rows.map(r => el('tr', { class: 'static' },
           el('td', { class: 'num', text: thaiDateTime(r.created_at) }),
           el('td', { text: r.question }),
-          el('td', { class: 'answer-cell' },
-            // Had evidence, but the AI said the answer was not in it (see NOT_FOUND in api/admin.js).
-            statsTab === 'abstained' && r.route !== 'abstain' ? [el('span', { class: 'badge', text: 'AI ตอบว่าไม่พบ' }), ' '] : null,
-            (statsTab === 'errors' ? r.error : r.answer) || '–'))))))
+          el('td', { class: 'answer-cell' }, detail(r)))))))
         : el('p', { class: 'empty', text: 'ไม่มีรายการในช่วงนี้' }),
     );
   };
@@ -929,6 +951,38 @@ async function exportAll() {
     download(`mbs-handbook-${day}.zip`, new Blob([zip], { type: 'application/zip' }));
   } catch (err) {
     toast(err.message, 'error');
+  }
+}
+
+// Every row of every table, fetched page by page (see exportRows in api/admin.js), saved as a .zip of
+// SQL files that put the rows back and CSV files to read (js/table-backup.js).
+const BACKUP_LABEL = 'สำรองทุกตาราง (.zip)';
+async function exportTables(btn) {
+  btn.disabled = true;
+  try {
+    const tables = {};
+    for (const [name, spec] of Object.entries(schema.tables)) {
+      btn.textContent = `กำลังสำรอง ${spec.label}…`;
+      const rows = [];
+      let after = null;
+      do {
+        const page = await call('exportRows', after === null ? { table: name } : { table: name, after });
+        rows.push(...page.rows);
+        after = page.next;
+      } while (after !== null && after !== undefined);
+      tables[name] = { label: spec.label, rows };
+    }
+    const now = new Date();
+    const enc = new TextEncoder();
+    const files = backupFiles(tables, { stamp: thaiDateTime(now.toISOString()) });
+    const zip = makeZip(files.map(f => ({ name: f.name, data: enc.encode(f.text) })));
+    download(`mbs-tables-${now.toISOString().slice(0, 10)}.zip`, new Blob([zip], { type: 'application/zip' }));
+    toast('ดาวน์โหลดไฟล์สำรองแล้ว วิธีกู้คืนอยู่ใน README.txt ในไฟล์ .zip');
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = BACKUP_LABEL;
   }
 }
 

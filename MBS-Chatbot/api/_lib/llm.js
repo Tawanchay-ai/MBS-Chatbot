@@ -47,6 +47,12 @@ async function post(url, headers, body, signal) {
   }
 }
 
+// An answer with no text (e.g. blocked by the provider's safety filter, or every token spent on thinking)
+// is an error, not an empty reply. reason is the provider's finish or block reason, kept for the log.
+function noText(provider, reason) {
+  return new ProviderError(502, `${provider} returned no text (finish reason: ${reason || 'none'})`);
+}
+
 // Reads a Server-Sent Events body and calls onData with each "data:" payload.
 async function readSSE(res, onData) {
   const reader = res.body.getReader();
@@ -72,14 +78,14 @@ const OPENAI = 'https://api.openai.com/v1';
 const openaiAuth = () => ({ Authorization: `Bearer ${env('OPENAI_API_KEY')}` });
 const openaiModel = () => env('OPENAI_MODEL', 'gpt-4o-mini');
 
-async function openaiJSON(system, messages) {
+async function openaiJSON(system, messages, { signal } = {}) {
   const res = await post(`${OPENAI}/chat/completions`, openaiAuth(), {
     model: openaiModel(),
     temperature: 0,
     max_tokens: 400,
     response_format: { type: 'json_object' },
     messages: [{ role: 'system', content: system }, ...messages],
-  });
+  }, signal);
   const json = await res.json();
   return json.choices?.[0]?.message?.content || '';
 }
@@ -93,20 +99,24 @@ async function openaiStream(system, messages, onDelta, { signal } = {}) {
     messages: [{ role: 'system', content: system }, ...messages],
   }, signal);
   let full = '';
+  let finish = '';
   await readSSE(res, data => {
     if (!data || data === '[DONE]') return;
-    const text = JSON.parse(data).choices?.[0]?.delta?.content;
+    const choice = JSON.parse(data).choices?.[0];
+    finish = choice?.finish_reason || finish;
+    const text = choice?.delta?.content;
     if (text) { full += text; onDelta(text); }
   });
+  if (!full.trim()) throw noText('OpenAI', finish);
   return full;
 }
 
-async function openaiEmbed(texts) {
+async function openaiEmbed(texts, signal) {
   const res = await post(`${OPENAI}/embeddings`, openaiAuth(), {
     model: env('OPENAI_EMBED_MODEL', 'text-embedding-3-small'),
     input: texts,
     dimensions: EMBED_DIM,
-  });
+  }, signal);
   const json = await res.json();
   return json.data.sort((a, b) => a.index - b.index).map(d => d.embedding);
 }
@@ -121,12 +131,12 @@ const geminiContents = messages => messages.map(m => ({
 }));
 const geminiText = json => (json.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
 
-async function geminiJSON(system, messages) {
+async function geminiJSON(system, messages, { signal } = {}) {
   const res = await post(`${GEMINI}/models/${geminiModel()}:generateContent`, geminiAuth(), {
     systemInstruction: { parts: [{ text: system }] },
     contents: geminiContents(messages),
     generationConfig: { temperature: 0, maxOutputTokens: 2048, responseMimeType: 'application/json' },
-  });
+  }, signal);
   return geminiText(await res.json());
 }
 
@@ -142,17 +152,20 @@ async function geminiStream(system, messages, onDelta, { reasoning = false, sign
     generationConfig,
   }, signal);
   let full = '';
+  let finish = '';
   await readSSE(res, data => {
     if (!data) return;
     const json = JSON.parse(data);
+    finish = json.candidates?.[0]?.finishReason || json.promptFeedback?.blockReason || finish;
     // Thought summaries (if the API ever sends them) are never shown to the user.
     const text = (json.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
     if (text) { full += text; onDelta(text); }
   });
+  if (!full.trim()) throw noText('Gemini', finish);
   return full;
 }
 
-async function geminiEmbed(texts, kind) {
+async function geminiEmbed(texts, kind, signal) {
   const model = env('GEMINI_EMBED_MODEL', 'gemini-embedding-001');
   const res = await post(`${GEMINI}/models/${model}:batchEmbedContents`, geminiAuth(), {
     requests: texts.map(text => ({
@@ -161,7 +174,7 @@ async function geminiEmbed(texts, kind) {
       taskType: kind === 'query' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT',
       outputDimensionality: EMBED_DIM,
     })),
-  });
+  }, signal);
   const json = await res.json();
   return json.embeddings.map(e => e.values);
 }
@@ -201,8 +214,9 @@ export function readPdf(system, prompt, base64, filename = 'document.pdf') {
 }
 
 // ---------------- Public API ----------------
-export function chatJSON(system, messages) {
-  return llmProvider() === 'gemini' ? geminiJSON(system, messages) : openaiJSON(system, messages);
+// options.signal (optional) cancels the request: the user pressed stop, or the chat's time limit ran out.
+export function chatJSON(system, messages, options = {}) {
+  return llmProvider() === 'gemini' ? geminiJSON(system, messages, options) : openaiJSON(system, messages, options);
 }
 
 export function chatStream(system, messages, onDelta, options = {}) {
@@ -210,11 +224,11 @@ export function chatStream(system, messages, onDelta, options = {}) {
 }
 
 // kind: "query" for questions, "document" for handbook chunks
-export async function embed(texts, kind = 'query') {
+export async function embed(texts, kind = 'query', { signal } = {}) {
   const out = [];
   for (let i = 0; i < texts.length; i += 50) {
     const batch = texts.slice(i, i + 50);
-    out.push(...(embedProvider() === 'gemini' ? await geminiEmbed(batch, kind) : await openaiEmbed(batch)));
+    out.push(...(embedProvider() === 'gemini' ? await geminiEmbed(batch, kind, signal) : await openaiEmbed(batch, signal)));
   }
   return out;
 }

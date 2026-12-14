@@ -16,7 +16,8 @@
 //   revisions { id }                        → { revisions }
 //   revision  { revision_id }               → { revision }
 //   exportDocs                              → { docs }     all documents with content (backup)
-//   stats     { days }                      → { days, daily, abstained, disliked, errors }   usage page
+//   exportRows { table, after? }            → { rows, next }  table backup: 500 rows by id after `after`; call again with next until it is null
+//   stats     { days }                      → { days, daily, abstained, disliked, errors, slow }   usage page
 //   pdfUpload { name, size }                → { path, uploadUrl }  the browser PUTs the PDF to uploadUrl
 //   draftCreate { path, name, hint? }       → { draft }    queue a draft for an uploaded PDF (returns at once)
 //   draftRun    { id }                      → { draft }    AI reads the PDF; result saved in handbook_drafts (slow)
@@ -31,6 +32,7 @@ import { TABLES, cleanRow, cleanSlug, InputError } from './_lib/admin-tables.js'
 import { embed, providerInfo, readPdf } from './_lib/llm.js';
 import { PDF_DRAFT_SYSTEM, pdfDraftPrompt } from './_lib/prompts.js';
 import { randomUUID } from 'node:crypto';
+import { jsonBody, clientIp } from './_lib/http.js';
 import { chunkDoc, docTitle, PLACEHOLDER } from '../js/handbook-chunks.js';
 
 const MAX_DOC = 200_000;
@@ -38,6 +40,7 @@ const PDF_BUCKET = 'handbook-sources';
 const MAX_PDF = 20 * 1024 * 1024;  // also enforced by the bucket (supabase/admin.sql)
 const PDF_PATH = /^\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\.pdf$/;
 const LOGIN_LIMIT = 10;  // attempts per minute per IP
+const EXPORT_PAGE = 500;  // rows per exportRows call: the largest table (courses) stays well under Vercel's 4.5 MB response limit
 // The answer prompt tells the AI to say "ไม่พบข้อมูล" when the evidence does not answer the question.
 const NOT_FOUND = '*ไม่พบข้อมูล*';
 
@@ -59,8 +62,9 @@ class HttpError extends Error {
   }
 }
 
+// A row id: a positive whole number, or its digits as text. Number() alone would also take true or [2].
 const id = v => {
-  const n = Number(v);
+  const n = typeof v === 'number' || (typeof v === 'string' && /^\s*\d+\s*$/.test(v)) ? Number(v) : NaN;
   if (!Number.isInteger(n) || n <= 0) throw new InputError('รหัสแถวไม่ถูกต้อง');
   return n;
 };
@@ -84,8 +88,7 @@ async function session(grant, body, check) {
 
 const ACTIONS = {
   async login(_, body, req) {
-    const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
-    if (tooManyLogins(ip)) throw new HttpError(429, 'busy', 'ลองเข้าสู่ระบบหลายครั้งเกินไป รอ 1 นาทีแล้วลองใหม่');
+    if (tooManyLogins(clientIp(req))) throw new HttpError(429, 'busy', 'ลองเข้าสู่ระบบหลายครั้งเกินไป รอ 1 นาทีแล้วลองใหม่');
     const email = String(body.email || '').trim();
     const password = String(body.password || '');
     if (!email || !password) throw new InputError('กรอกอีเมลและรหัสผ่าน');
@@ -335,13 +338,17 @@ const ACTIONS = {
     const since = new Date(Date.now() - days * 86_400_000).toISOString();
     const recent = filter => userRequest(token,
       `chat_logs?select=created_at,question,route,answer,error,feedback&created_at=gte.${encodeURIComponent(since)}&${filter}&order=created_at.desc&limit=50`);
-    const [rows, abstained, disliked, errors] = await Promise.all([
+    const [rows, abstained, disliked, errors, slow] = await Promise.all([
       userRequest(token, 'rpc/admin_daily_stats', { method: 'POST', body: { p_days: days } }),
       // Questions the bot could not answer: it abstained, or it had evidence but the AI wrote "ไม่พบข้อมูล".
       // Both show which content is missing, so the admin page lists them together.
       recent(`or=(route.eq.abstain,and(gate_pass.is.true,answer.ilike.${encodeURIComponent(NOT_FOUND)}))`),
       recent('feedback=eq.-1'),
       recent('or=(route.eq.error,error.not.is.null)'),
+      // The slowest answers with the time of each step (timings), to see which step makes them slow.
+      // Greetings and cached answers take no time worth looking at; a stopped answer has no end.
+      userRequest(token, `chat_logs?select=created_at,question,route,latency_ms,timings,error&created_at=gte.${encodeURIComponent(since)}`
+        + '&cached=is.false&route=not.in.(chat,stopped)&latency_ms=not.is.null&order=latency_ms.desc&limit=20'),
     ]);
     // One entry per calendar day (Thai time), zeros included, oldest first, so the chart has no gaps.
     const byDay = new Map(rows.map(r => [r.day, r]));
@@ -355,12 +362,22 @@ const ACTIONS = {
       });
     }
     const brief = r => ({ ...r, answer: r.answer ? String(r.answer).slice(0, 300) : null });
-    return { days, daily, abstained: abstained.map(brief), disliked: disliked.map(brief), errors: errors.map(brief) };
+    return { days, daily, abstained: abstained.map(brief), disliked: disliked.map(brief), errors: errors.map(brief), slow };
   },
 
   async exportDocs(token) {
     const docs = await userRequest(token, 'handbook_docs?select=slug,title,content,searchable,updated_at&order=slug.asc');
     return { docs };
+  },
+
+  // Pages are cut by id (id > after) rather than by offset, so rows added or removed during a backup
+  // cannot shift a page. The last page is the empty one: a page shorter than EXPORT_PAGE is not proof of
+  // the end, because the database may return fewer rows per request than asked (its max-rows setting).
+  async exportRows(token, body) {
+    const name = table(body.table);
+    const after = body.after === undefined || body.after === null || body.after === '' ? null : id(body.after);
+    const rows = await userRequest(token, `${name}?select=*&order=id.asc&limit=${EXPORT_PAGE}${after ? `&id=gt.${after}` : ''}`);
+    return { rows, next: rows.length ? rows[rows.length - 1].id : null };
   },
 };
 
@@ -402,11 +419,7 @@ export default async function handler(req, res) {
     return reply(405, { error: 'method' });
   }
 
-  let body = req.body;
-  if (typeof body === 'string') {
-    try { body = JSON.parse(body); } catch { body = {}; }
-  }
-  body = body && typeof body === 'object' ? body : {};
+  const body = jsonBody(req);
   const action = String(body.action || '');
   if (!Object.hasOwn(ACTIONS, action)) return reply(400, { error: 'action', message: 'ไม่รู้จักคำสั่งนี้' });
 

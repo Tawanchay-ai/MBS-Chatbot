@@ -162,6 +162,27 @@ describe('retry and error handling (shared by both providers)', () => {
   });
 });
 
+describe('an answer stream with no text is an error', () => {
+  // e.g. blocked by the provider's safety filter, or all tokens spent on thinking
+  test('OpenAI: ProviderError 502 that names the finish reason', async () => {
+    queue.push(sse([{ choices: [{ delta: { role: 'assistant' } }] }, { choices: [{ delta: {}, finish_reason: 'content_filter' }] }, '[DONE]']));
+    await assert.rejects(chatStream('s', [], () => {}),
+      err => err instanceof ProviderError && err.status === 502 && /content_filter/.test(err.message));
+  });
+  test('whitespace only counts as no text', async () => {
+    queue.push(openaiStreamBody(['  ', '\n']));
+    await assert.rejects(chatStream('s', [], () => {}), err => err instanceof ProviderError && err.status === 502);
+  });
+  test('Gemini: finish reason, or the block reason when the question itself was blocked', async () => {
+    setEnv(GEMINI);
+    queue.push(sse([{ candidates: [{ content: { parts: [] }, finishReason: 'MAX_TOKENS' }] }]));
+    await assert.rejects(chatStream('s', [], () => {}),
+      err => err instanceof ProviderError && err.status === 502 && /MAX_TOKENS/.test(err.message));
+    queue.push(sse([{ promptFeedback: { blockReason: 'SAFETY' } }]));
+    await assert.rejects(chatStream('s', [], () => {}), err => err.status === 502 && /SAFETY/.test(err.message));
+  });
+});
+
 describe('Gemini', () => {
   test('chatJSON: key in header, systemInstruction, role mapping, JSON mime type, text from parts', async () => {
     setEnv({ ...GEMINI, GEMINI_MODEL: 'gm' });
@@ -200,7 +221,8 @@ describe('Gemini', () => {
 
   test('thinking: only with reasoning:true, level from GEMINI_THINKING_LEVEL, "off" disables', async () => {
     setEnv(GEMINI);
-    queue.push(sse([]), sse([]), sse([]));
+    const reply = () => sse([{ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }]);
+    queue.push(reply(), reply(), reply());
     await chatStream('s', [], () => {});
     await chatStream('s', [], () => {}, { reasoning: true });
     assert.equal(calls[0].body.generationConfig.thinkingConfig, undefined);
