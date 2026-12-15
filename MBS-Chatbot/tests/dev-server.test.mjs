@@ -2,7 +2,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createServer } from '../scripts/dev-server.mjs';
+import { createServer, siteHeaders } from '../scripts/dev-server.mjs';
 
 let server, port;
 before(async () => {
@@ -13,11 +13,12 @@ before(async () => {
 after(() => new Promise(r => server.close(r)));
 
 // Raw request: the path is sent exactly as written (fetch would normalise "..").
-const get = p => new Promise((resolve, reject) => {
-  const req = http.get({ host: '127.0.0.1', port, path: p }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+const head = p => new Promise((resolve, reject) => {
+  const req = http.get({ host: '127.0.0.1', port, path: p }, res => { res.resume(); res.on('end', () => resolve(res)); });
   req.setTimeout(3000, () => req.destroy(new Error(`no answer for ${p}`)));
   req.on('error', reject);
 });
+const get = async p => (await head(p)).statusCode;
 
 describe('dev server', () => {
   test('serves the chat page', async () => {
@@ -33,5 +34,19 @@ describe('dev server', () => {
       '/%2e%2e/MBS-Chatbot.html', '/api/_lib/llm.js', '/scripts/dev-server.mjs', '/.env.example']) {
       assert.equal(await get(p), 404, p);
     }
+  });
+  test('pages are sent with the same security headers as Vercel (vercel.json), CSP included', async () => {
+    const res = await head('/');
+    const csp = res.headers['content-security-policy'] || '';
+    for (const part of ["default-src 'self'", "script-src 'self'", "object-src 'none'", "frame-ancestors 'self'", "base-uri 'self'",
+      'https://fonts.googleapis.com', 'https://fonts.gstatic.com', 'https://*.supabase.co']) {
+      assert.ok(csp.includes(part), `CSP missing ${part}: ${csp}`);
+    }
+    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
+    assert.equal(res.headers['x-content-type-options'], 'nosniff');
+    const admin = await head('/admin');
+    assert.equal(admin.headers['x-robots-tag'], 'noindex, nofollow');
+    assert.ok(admin.headers['content-security-policy']);
+    assert.equal(siteHeaders('/js/app.js')['Content-Security-Policy'], csp);
   });
 });

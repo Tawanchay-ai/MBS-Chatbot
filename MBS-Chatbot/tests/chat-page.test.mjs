@@ -13,6 +13,8 @@ let chromium = null;
 try { ({ chromium } = createRequire(import.meta.url)('playwright')); } catch { /* not installed */ }
 const skip = chromium ? false : 'Playwright is not installed';
 
+import { siteHeaders } from '../scripts/dev-server.mjs';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -62,7 +64,7 @@ before(async () => {
     if (!file.startsWith(ROOT) || !/^\/(index\.html|js\/|css\/|assets\/)/.test(rel)) { res.writeHead(404); return res.end(); }
     try {
       const data = await readFile(file);
-      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+      res.writeHead(200, { ...siteHeaders(url.pathname), 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
       res.end(data);
     } catch { res.writeHead(404); res.end(); }
   });
@@ -78,6 +80,7 @@ after(async () => {
 async function openChat() {
   const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => r.abort());   // fonts and anything else outside: offline
+  await page.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`)); });
   await page.goto(base);
   return page;
 }
@@ -177,6 +180,19 @@ describe('chat history', { skip }, () => {
       await page.waitForTimeout(200);
       assert.equal(await saved(), 0, 'not saved back when the answer ends');
       assert.equal(await page.getAttribute('#send', 'aria-label'), 'ส่งคำถาม');
+    } finally { await page.close(); }
+  });
+});
+
+describe('chat page under the site CSP (vercel.json)', { skip }, () => {
+  test('loading, asking and reading an answer breaks no Content-Security-Policy rule', async () => {
+    const page = await openChat();
+    try {
+      assert.ok(await page.evaluate(() => Array.isArray(window.__csp)), 'violation listener installed');
+      await page.waitForSelector('#q');
+      await askQ(page, Object.keys(SCRIPTS)[0]);
+      await finished(page);
+      assert.deepEqual(await page.evaluate(() => window.__csp), []);
     } finally { await page.close(); }
   });
 });

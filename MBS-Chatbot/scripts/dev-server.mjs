@@ -1,6 +1,7 @@
 // เซิร์ฟเวอร์สำหรับทดสอบบนเครื่อง: เสิร์ฟหน้าเว็บ และส่ง POST /api/* ไปที่ไฟล์ในโฟลเดอร์ api/
 // ใช้:  npm run dev   แล้วเปิด http://localhost:3000 (หลังบ้าน: http://localhost:3000/admin)
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +17,17 @@ const TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon',
 };
+
+// The response headers vercel.json gives a path (CSP and the rest), so local runs and tests see the same rules as Vercel.
+// Its sources are simple patterns like "/(.*)" and "/admin(.*)"; later matches add to earlier ones.
+const VERCEL_HEADERS = JSON.parse(readFileSync(path.join(ROOT, 'vercel.json'), 'utf8')).headers || [];
+export function siteHeaders(pathname) {
+  const out = {};
+  for (const { source, headers } of VERCEL_HEADERS) {
+    if (new RegExp(`^${source}$`).test(pathname)) for (const h of headers) out[h.key] = h.value;
+  }
+  return out;
+}
 
 async function readBody(req) {
   let data = '';
@@ -49,7 +61,7 @@ export function createServer() {
       if (blocked) throw new Error('blocked');
       const info = await stat(file);
       if (!info.isFile()) throw new Error('not a file');
-      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+      res.writeHead(200, { ...siteHeaders(url.pathname), 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
       res.end(await readFile(file));
     } catch {
       notFound();

@@ -14,6 +14,8 @@ let chromium = null;
 try { ({ chromium } = createRequire(import.meta.url)('playwright')); } catch { /* not installed */ }
 const skip = chromium ? false : 'Playwright is not installed';
 
+import { siteHeaders } from '../scripts/dev-server.mjs';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
 
@@ -74,7 +76,7 @@ before(async () => {
     if (!file.startsWith(ROOT) || !/^\/(admin\.html|js\/|css\/|assets\/)/.test(rel)) { res.writeHead(404); return res.end(); }
     try {
       const data = await readFile(file);
-      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+      res.writeHead(200, { ...siteHeaders(url.pathname), 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
       res.end(data);
     } catch { res.writeHead(404); res.end(); }
   });
@@ -90,6 +92,7 @@ after(async () => {
 async function openTable(name) {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, acceptDownloads: true });
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => r.abort());   // fonts and anything else outside: offline
+  await page.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`)); });
   await page.addInitScript(() => sessionStorage.setItem('mbs-admin', JSON.stringify({ access_token: 'test-token', refresh_token: 'r', email: 'admin@test' })));
   await page.goto(`${base}/admin#/table/${name}`);
   await page.waitForSelector('table.data');
@@ -133,6 +136,17 @@ describe('admin page: log out', { skip }, () => {
       await page.waitForFunction(() => sessionStorage.getItem('mbs-admin') === null);
       for (let i = 0; i < 50 && !logoutCalls.length; i++) await new Promise(r => setTimeout(r, 20));
       assert.deepEqual(logoutCalls, ['Bearer test-token']);
+    } finally { await page.close(); }
+  });
+});
+
+describe('admin page under the site CSP (vercel.json)', { skip }, () => {
+  test('opening a table and downloading the backup breaks no Content-Security-Policy rule', async () => {
+    const page = await openTable('contacts');
+    try {
+      const button = page.getByRole('button', { name: 'สำรองทุกตาราง (.zip)' });
+      await Promise.all([page.waitForEvent('download'), button.click()]);
+      assert.deepEqual(await page.evaluate(() => window.__csp), []);
     } finally { await page.close(); }
   });
 });
