@@ -389,6 +389,27 @@ describe('structured (api) routes', () => {
     assert.equal(answerCalls().length, 1);
   });
 
+  test('a GE course list asks for up to 100 courses with their group, and warns the answer when the list is cut', async () => {
+    const course = i => ({ id: i, course_code: `00${41000 + i}`, course_name_th: `วิชา ${i}`, majors: 'หมวดวิชาศึกษาทั่วไป กลุ่มที่ 1' });
+    state.router = { route: 'api', api_backend: 'course', api_filters: { major_name: 'GE' } };
+    state.docs = [];
+    state.rows = Array.from({ length: 77 }, (_, i) => course(i + 1));
+    const handler = await load({ CHAT_LOGGING: 'off' });
+    const full = await ask(handler, { question: 'วิชา GE มีอะไรบ้าง' });
+    assert.equal(types(full).at(-1), 'done');
+    const url = decodeURIComponent(calls.find(c => c.url.includes('/rest/v1/courses')).url);
+    assert.match(url, /select=[^&]*,majors&/);
+    assert.match(url, /limit=100$/);
+    assert.equal(full.events.find(e => e.type === 'meta').evidence.length, 77);
+    assert.ok(!answerCalls()[0].body.messages[0].content.includes('แถวแรกเท่านั้น'));
+
+    calls = [];
+    state.rows = Array.from({ length: 100 }, (_, i) => course(i + 1));
+    const handler2 = await load({ CHAT_LOGGING: 'off' });
+    await ask(handler2, { question: 'วิชา GE มีอะไรบ้าง' });
+    assert.match(answerCalls()[0].body.messages[0].content, /แสดง 100 แถวแรกเท่านั้น/);
+  });
+
   test('unknown api_backend from the Router falls back to the document route', async () => {
     const handler = await load({ CHAT_LOGGING: 'off' });
     state.router = { route: 'api', api_backend: 'users; drop table', api_filters: {} };

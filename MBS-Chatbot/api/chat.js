@@ -221,6 +221,7 @@ export default async function handler(req, res) {
     let docs = [];
     let rows = [];
     let apiTable = '';
+    let truncated = false;   // a list query came back full: the table may hold more rows than were fetched
     // busyIsError: on quota or provider overload, say "busy" rather than "not found" without searching.
     // Off when table rows were already found, so the answer can still come from them.
     async function searchDocs(busyIsError) {
@@ -248,12 +249,16 @@ export default async function handler(req, res) {
         try {
           rows = await timed('db', () => queryTable(built.path, { signal }));
           exact = rows.length > 0;
+          truncated = built.listing && rows.length >= built.limit;
           // Wording in the question may not match the data (e.g. "เปิดเรียน" vs "เปิดภาคเรียน"):
           // retry without the text filters and let the answer step pick the right row.
           // Some tables skip the retry or keep a filter (looseRetry, keepOnRetry in plan.js).
           if (!exact) {
             const loose = buildApiPath(plan.apiBackend, plan.apiFilters, { textFilters: false });
-            if (loose && loose.path !== built.path) rows = await timed('db', () => queryTable(loose.path, { signal }));
+            if (loose && loose.path !== built.path) {
+              rows = await timed('db', () => queryTable(loose.path, { signal }));
+              truncated = rows.length >= loose.limit;
+            }
           }
         } catch (err) {
           if (signal.aborted) throw err;
@@ -272,7 +277,7 @@ export default async function handler(req, res) {
     // 3. Evidence Gate
     send({ type: 'step', key: 'gate' });
     const result = evidenceGate({
-      route: plan.route, docs, rows, apiBackend: plan.apiBackend, apiTable, minDocScore: MIN_DOC_SCORE,
+      route: plan.route, docs, rows, apiBackend: plan.apiBackend, apiTable, minDocScore: MIN_DOC_SCORE, truncated,
     });
     const meta = { route: result.route, backends: result.backends, evidence: result.evidence, gate: result.gate };
     answerMeta = meta;

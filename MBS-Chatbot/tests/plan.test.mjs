@@ -132,10 +132,28 @@ describe('buildApiPath', () => {
   test('course specific filter uses backend limit 8', () => {
     assert.equal(qs(buildApiPath('course', { course_code: '0900102' }).path).limit, '8');
   });
-  test('course listWhen: major_name + degree_level lists with short columns', () => {
-    const q = qs(buildApiPath('course', { major_name: 'x', degree_level: 'ปริญญาตรี' }).path);
+  test('course listWhen: major_name + degree_level lists with short columns, up to 100 courses', () => {
+    const r = buildApiPath('course', { major_name: 'x', degree_level: 'ปริญญาตรี' });
+    const q = qs(r.path);
     assert.equal(q.select, BACKENDS.course.list);
-    assert.equal(q.limit, '60');
+    assert.equal(q.limit, '100');
+    assert.equal(r.limit, 100);
+    assert.equal(r.listing, true);
+  });
+  test('all 77 general-education (GE) courses fit, with the column that names their group', () => {
+    for (const name of ['ศึกษาทั่วไป', 'GE', 'จีอี', 'วิชาศึกษาทั่วไป']) {
+      const q = qs(buildApiPath('course', { major_name: name }).path);
+      assert.equal(q.limit, '100', name);
+      assert.equal(q.select, `${BACKENDS.course.list},majors`, name);
+    }
+  });
+  test('a faculty major list does not carry the long majors column', () => {
+    assert.equal(qs(buildApiPath('course', { major_name: 'การบัญชี' }).path).select, BACKENDS.course.list);
+  });
+  test('a specific course question is not a listing', () => {
+    const r = buildApiPath('course', { course_code: '0043001' });
+    assert.equal(r.listing, false);
+    assert.equal(r.limit, 8);
   });
   test('tcas always limit 60 even when filtered', () => {
     const q = qs(buildApiPath('tcas', { round_name: 'รอบ 1' }).path);
@@ -264,6 +282,21 @@ describe('searchTerms', () => {
   });
 });
 
+describe('evidenceGate: long lists', () => {
+  const rows = n => Array.from({ length: n }, (_, i) => ({ id: i + 1, course_code: `00${41000 + i}`, course_name_th: `วิชา ${i + 1}` }));
+  test('up to 100 table rows are all kept as evidence', () => {
+    const g = evidenceGate({ route: 'api', rows: rows(77), apiBackend: 'course', apiTable: 'courses' });
+    assert.equal(g.evidence.length, 77);
+    assert.ok(!g.evidenceText.includes('ไม่ครบ'));
+  });
+  test('a list cut at its limit says so, so the answer does not claim it is complete', () => {
+    const g = evidenceGate({ route: 'api', rows: rows(100), apiBackend: 'course', apiTable: 'courses', truncated: true });
+    assert.equal(g.evidence.length, 100);
+    assert.match(g.evidenceText, /แสดง 100 แถวแรก/);
+    assert.match(g.evidenceText, /ไม่ครบ/);
+  });
+});
+
 describe('evidenceGate', () => {
   test('no evidence abstains', () => {
     const g = evidenceGate({ route: 'document' });
@@ -308,9 +341,9 @@ describe('evidenceGate', () => {
     assert.equal(g.route, 'api');
     assert.equal(g.gate.text, 'พบข้อมูลจากแหล่งเดียว อาจตอบได้ไม่ครบ');
   });
-  test('rows capped at 60 and non-array rows tolerated', () => {
-    const rows = Array.from({ length: 100 }, (_, i) => ({ id: i, a: 1 }));
-    assert.equal(evidenceGate({ route: 'api', apiBackend: 'x', rows }).evidence.length, 60);
+  test('rows capped at 100 (the longest list) and non-array rows tolerated', () => {
+    const rows = Array.from({ length: 150 }, (_, i) => ({ id: i, a: 1 }));
+    assert.equal(evidenceGate({ route: 'api', apiBackend: 'x', rows }).evidence.length, 100);
     assert.equal(evidenceGate({ route: 'api', rows: 'nope' }).pass, false);
   });
 });

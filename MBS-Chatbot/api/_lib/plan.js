@@ -3,6 +3,8 @@
 const ROUTES = new Set(['document', 'api', 'hybrid', 'chat', 'abstain']);
 const CHAT_KINDS = new Set(['greet', 'thanks', 'bye', 'about']);
 const MAX_API_ROWS = 60;
+// A backend with listLimit lists more rows than MAX_API_ROWS; this caps the evidence from any table.
+const MAX_LIST_ROWS = 100;
 
 // ---------- Rewriting the Router's filter values to the format stored in the tables ----------
 // A value that cannot be read returns '' and the filter is dropped: a wrong value would match nothing,
@@ -84,7 +86,8 @@ function courseCode(value) {
 // backend → table, allowed filters, ordering.
 // A filter is "eq", "ilike" (on the column of the same name) or { any: [columns] }: the value may appear in any of them.
 // limit: rows for a filtered question (default 5). list: columns for an unfiltered "list everything" question,
-// so long text columns don't flood the answer step.
+// so long text columns don't flood the answer step. listLimit: rows for a list (default MAX_API_ROWS);
+// listPlus: fn(filter values) → extra list columns (e.g. ",majors").
 // When nothing matches, chat.js retries without the text filters (buildApiPath with textFilters: false):
 //   looseRetry: false skips that retry, keepOnRetry lists text filters the retry still applies.
 // prepare: fn(filters) runs first and may move values between filters (e.g. "2/2569").
@@ -119,6 +122,10 @@ export const BACKENDS = {
     // A course list (e.g. all courses of one major) only needs codes and names.
     listWhen: ['major_name', 'degree_level'],
     list: 'id,degree_level,course_code,course_name_th,course_name_en,credits',
+    // All 77 general-education courses fit in one list, with "majors", which names each one's group
+    // and whether it is required (faculty courses keep the short columns: their majors text is long).
+    listLimit: MAX_LIST_ROWS,
+    listPlus: values => (/ศึกษาทั่วไป/.test(values.major_name || '') ? ',majors' : ''),
     // 600+ courses: without the name or code the retry would only bring back unrelated courses.
     looseRetry: false,
     normalize: { course_code: courseCode, degree_level: degreeLevel, major_name: generalEd, course_name: generalEd, keyword: generalEd },
@@ -217,6 +224,7 @@ export function buildApiPath(apiBackend, apiFilters, { textFilters = true } = {}
   const parts = [];
   const anyGroups = [];
   const used = [];
+  const values = {};   // each filter's value after normalize, for listPlus
   const given = apiFilters && typeof apiFilters === 'object' ? apiFilters : {};
   const filters = spec.prepare ? spec.prepare(given) : given;
   for (const [key, op] of Object.entries(spec.filters)) {
@@ -227,6 +235,7 @@ export function buildApiPath(apiBackend, apiFilters, { textFilters = true } = {}
     if (spec.normalize?.[key]) value = spec.normalize[key](value);
     if (!value) continue;
     used.push(key);
+    values[key] = value;
     if (op === 'eq') {
       parts.push(`${key}=eq.${encodeURIComponent(value)}`);
       continue;
@@ -246,14 +255,15 @@ export function buildApiPath(apiBackend, apiFilters, { textFilters = true } = {}
   // (or, for big tables, its first rows) with the short columns only.
   const filtered = used.length > 0;
   const listing = !filtered || (spec.listWhen && used.every(k => spec.listWhen.includes(k)));
-  if (listing && spec.list) parts.unshift(`select=${spec.list}`);
-  const limit = filtered && textFilters && !listing ? (spec.limit || 5) : MAX_API_ROWS;
+  if (listing && spec.list) parts.unshift(`select=${spec.list}${spec.listPlus?.(values) || ''}`);
+  const limit = filtered && textFilters && !listing ? (spec.limit || 5) : (listing && spec.listLimit) || MAX_API_ROWS;
   parts.push(`order=${spec.order}`, `limit=${limit}`);
-  return { path: `${spec.table}?${parts.join('&')}`, table: spec.table };
+  return { path: `${spec.table}?${parts.join('&')}`, table: spec.table, limit, listing };
 }
 
 // Decides whether there is enough evidence and prepares it for the LLM and the web page.
-export function evidenceGate({ route, docs = [], rows = [], apiBackend = 'none', apiTable = '', minDocScore = 0.35 }) {
+// truncated: the table query hit its row limit, so there may be more rows than the evidence shows.
+export function evidenceGate({ route, docs = [], rows = [], apiBackend = 'none', apiTable = '', minDocScore = 0.35, truncated = false }) {
   const evidence = [];
   const lines = [];
 
@@ -273,7 +283,7 @@ export function evidenceGate({ route, docs = [], rows = [], apiBackend = 'none',
     lines.push(`[${ref}] (เอกสาร: ${title})\n${chunk.content}`);
   }
 
-  for (const row of (Array.isArray(rows) ? rows : []).filter(r => r && typeof r === 'object').slice(0, MAX_API_ROWS)) {
+  for (const row of (Array.isArray(rows) ? rows : []).filter(r => r && typeof r === 'object').slice(0, MAX_LIST_ROWS)) {
     const ref = `E${evidence.length + 1}`;
     const shown = Object.fromEntries(Object.entries(row).filter(([k, v]) => k !== 'id' && v !== null && v !== ''));
     const json = JSON.stringify(shown, null, 2);
@@ -290,6 +300,10 @@ export function evidenceGate({ route, docs = [], rows = [], apiBackend = 'none',
 
   const hasDoc = evidence.some(e => e.kind === 'doc');
   const hasApi = evidence.some(e => e.kind === 'api');
+  if (hasApi && truncated) {
+    const shown = evidence.filter(e => e.kind === 'api').length;
+    lines.push(`(หมายเหตุ: ตาราง ${apiTable} มีข้อมูลมากกว่านี้ หลักฐานข้างบนแสดง ${shown} แถวแรกเท่านั้น รายการจึงไม่ครบ บอกผู้ใช้ว่าแสดงเพียงบางส่วน และให้ถามให้เจาะจงขึ้น)`);
+  }
   const pass = hasDoc || hasApi;
   const finalRoute = !pass ? 'abstain' : hasDoc && hasApi ? 'hybrid' : hasDoc ? 'document' : 'api';
 
