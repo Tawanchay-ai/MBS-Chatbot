@@ -31,6 +31,7 @@ uniwise-web/
 ├── api/_lib/plan.js                 Router, สร้าง query, Evidence Gate
 ├── api/_lib/prompts.js              ข้อความ prompt (แก้ถ้อยคำได้ที่นี่)
 ├── scripts/ingest.mjs               นำคู่มือเข้าโปรเจกต์ใหม่ / สร้างดัชนีค้นหาใหม่ทั้งหมด
+├── scripts/replace-chunks.mjs       แทนที่ดัชนีค้นหาผ่าน replace_handbook_chunks (transaction เดียว)
 ├── scripts/search-test.mjs          ทดสอบการค้นคู่มือและดูคะแนน
 ├── scripts/dev-server.mjs           รันทดสอบบนเครื่อง
 ├── tests/                           ชุดทดสอบ (npm test) ใช้ API ปลอม ไม่เรียก AI หรือฐานข้อมูลจริง
@@ -52,7 +53,7 @@ uniwise-web/
 1. สร้างโปรเจกต์ที่ https://supabase.com (เลือก Region ที่ใกล้ เช่น Singapore)
 2. **SQL Editor** รันไฟล์ตามลำดับ (วางทั้งไฟล์แล้วกด Run)
    1. `../supabase/schema.sql` ตารางปฏิทิน หลักสูตร การรับสมัคร ฝึกงาน อาจารย์ ติดต่อ
-   2. `../supabase/handbook.sql` ตารางคู่มือและฟังก์ชันค้นหา
+   2. `../supabase/handbook.sql` ตารางคู่มือ ฟังก์ชันค้นหา และ `replace_handbook_chunks` ที่ ingest ใช้แทนที่ดัชนีทั้งหมดในครั้งเดียว (พลาดกลางทาง ดัชนีเดิมยังอยู่)
    3. `../supabase/admin.sql` ตารางต้นฉบับคู่มือ ประวัติการแก้ไข และสิทธิ์ของหลังบ้าน
    4. `../supabase/structured_v2.sql` ตารางรายวิชา กำหนดการ TCAS และคอลัมน์เพิ่มของหลักสูตร (ต้องรันหลัง admin.sql)
    5. `../supabase/chat_logs.sql` บันทึกการถามตอบและปุ่มตรง/ไม่ตรง

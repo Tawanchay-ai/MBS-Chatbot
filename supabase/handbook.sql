@@ -54,3 +54,29 @@ as $$
   order by score desc
   limit least(greatest(match_count, 1), 10);
 $$;
+
+-- แทนที่ดัชนีค้นหาทั้งหมดในครั้งเดียว (ใช้โดย scripts/ingest.mjs)
+-- ลบของเก่าและใส่ของใหม่ใน transaction เดียว: ถ้าก้อนใดเสีย (เช่น embedding ผิดขนาด) ดัชนีเดิมยังอยู่ครบ
+-- ไม่รับรายการว่าง กันดัชนีหายทั้งหมดจากความผิดพลาด  เรียกได้เฉพาะ service_role
+create or replace function replace_handbook_chunks(p_chunks jsonb)
+returns integer
+language plpgsql
+security invoker
+set search_path = public, extensions
+as $$
+declare v_count integer;
+begin
+  if jsonb_typeof(p_chunks) is distinct from 'array' or jsonb_array_length(p_chunks) = 0 then
+    raise exception 'p_chunks must be a non-empty JSON array' using errcode = '22023';
+  end if;
+  delete from handbook_chunks where true;
+  insert into handbook_chunks (source, topic, heading, content, embedding)
+  select c ->> 'source', c ->> 'topic', c ->> 'heading', c ->> 'content', (c ->> 'embedding')::extensions.vector
+  from jsonb_array_elements(p_chunks) as c;
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
+revoke all on function replace_handbook_chunks(jsonb) from public, anon, authenticated;
+grant execute on function replace_handbook_chunks(jsonb) to service_role;

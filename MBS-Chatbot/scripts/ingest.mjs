@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { embed, providerInfo } from '../api/_lib/llm.js';
 import { adminRequest } from '../api/_lib/supabase.js';
+import { replaceChunks } from './replace-chunks.mjs';
 import { chunkDoc, docTitle, PLACEHOLDER } from '../js/handbook-chunks.js';
 
 const args = process.argv.slice(2);
@@ -114,9 +115,6 @@ if (!fromDb) {
 }
 
 console.log('แทนที่ดัชนีค้นหาในตาราง handbook_chunks ...');
-await adminRequest('handbook_chunks?id=gte.0', { method: 'DELETE' });
 const rows = chunks.map(c => ({ ...c, embedding: cache[keyOf(c)] }));
-for (let i = 0; i < rows.length; i += 100) {
-  await adminRequest('handbook_chunks', { method: 'POST', body: rows.slice(i, i + 100), prefer: 'return=minimal' });
-}
-console.log(`เสร็จแล้ว: ${rows.length} หัวข้อ (embedding: ${info.embed})`);
+const saved = await replaceChunks(rows);   // ทีเดียวทั้งหมด: พลาดแล้วดัชนีเดิมยังอยู่
+console.log(`เสร็จแล้ว: ${saved} หัวข้อ (embedding: ${info.embed})`);
