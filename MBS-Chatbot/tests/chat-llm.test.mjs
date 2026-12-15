@@ -183,6 +183,20 @@ describe('an answer stream with no text is an error', () => {
   });
 });
 
+describe('a broken piece in the answer stream', () => {
+  test('OpenAI: an unreadable data line is skipped; the rest of the answer arrives', async () => {
+    queue.push(sse([{ choices: [{ delta: { content: 'ก่อน ' } }] }, '{"choices": [ broken', { choices: [{ delta: { content: 'หลัง' } }] }, '[DONE]']));
+    const pieces = [];
+    assert.equal(await chatStream('s', [], p => pieces.push(p)), 'ก่อน หลัง');
+    assert.deepEqual(pieces, ['ก่อน ', 'หลัง']);
+  });
+  test('Gemini: an unreadable data line is skipped; the rest of the answer arrives', async () => {
+    setEnv(GEMINI);
+    queue.push(sse([{ candidates: [{ content: { parts: [{ text: 'ก่อน ' }] } }] }, 'not json', { candidates: [{ content: { parts: [{ text: 'หลัง' }] } }] }]));
+    assert.equal(await chatStream('s', [], () => {}), 'ก่อน หลัง');
+  });
+});
+
 describe('Gemini', () => {
   test('chatJSON: key in header, systemInstruction, role mapping, JSON mime type, text from parts', async () => {
     setEnv({ ...GEMINI, GEMINI_MODEL: 'gm' });

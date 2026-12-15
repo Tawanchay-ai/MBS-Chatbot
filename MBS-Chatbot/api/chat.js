@@ -223,7 +223,9 @@ export default async function handler(req, res) {
       return;
     }
 
-    // 2. Retrieve evidence. A failing source counts as "no evidence" rather than an error.
+    // 2. Retrieve evidence. A failing source counts as "no evidence" while the other source can still answer;
+    // if nothing passes the gate, the failure is reported as an error (step 3), never as "not in the data".
+    let searchError = null;
     let docs = [];
     let rows = [];
     let apiTable = '';
@@ -240,6 +242,7 @@ export default async function handler(req, res) {
       } catch (err) {
         if (signal.aborted) throw err;   // stopped or out of time: not "no evidence"
         console.error('[chat] handbook search failed:', err.message);
+        searchError ||= err;
         if (busyIsError && (err.status === 429 || err.status === 503)) throw err;
       }
     }
@@ -263,6 +266,7 @@ export default async function handler(req, res) {
         } catch (err) {
           if (signal.aborted) throw err;
           console.error('[chat] database query failed:', err.message);
+          searchError ||= err;
         }
       }
       // Nothing in the table matched the question itself: the handbook may still cover it
@@ -282,6 +286,12 @@ export default async function handler(req, res) {
     answerMeta = meta;
     send({ type: 'meta', ...meta });
 
+    if (!result.pass && searchError) {
+      // A search failed: "not in the faculty's data" would be wrong, so tell the user to try again.
+      const err = new Error(`search failed (${searchError.message})`);
+      err.status = searchError.status;
+      throw err;
+    }
     if (!result.pass) {
       // Not cached: the data may be added soon, and this path costs little.
       send({ type: 'delta', text: ABSTAIN_TEXT });

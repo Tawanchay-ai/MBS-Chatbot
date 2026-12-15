@@ -54,7 +54,15 @@ function noText(provider, reason) {
 }
 
 // Reads a Server-Sent Events body and calls onData with each "data:" payload.
-async function readSSE(res, onData) {
+// A payload that is not valid JSON (onData throws SyntaxError) is skipped, so one broken piece
+// does not lose the whole answer.
+async function readSSE(res, handle) {
+  const onData = data => {
+    try { handle(data); } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      console.warn('[llm] skipped an unreadable stream line:', data.slice(0, 80));
+    }
+  };
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';

@@ -99,7 +99,13 @@
   // The text is escaped first, so only these few tags can ever appear.
   const inlineHTML = s => s
     .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/(https?:\/\/[^\s<]+[^\s<.,)\]])/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+    // A URL ends at a space or a quote (already escaped here to &quot; &#39; &lt; &gt;, or Thai “ ”);
+    // punctuation right after it (".", ",", ")") stays outside the link.
+    .replace(/https?:\/\/[^\s<“”]+/g, found => {
+      const url = found.split(/&quot;|&#39;|&lt;|&gt;/)[0].replace(/[.,)\]]+$/, '');
+      if (!/^https?:\/\/[^/]/.test(url)) return found;
+      return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>${found.slice(url.length)}`;
+    });
   function textToHTML(text) {
     let html = '';
     let para = [];

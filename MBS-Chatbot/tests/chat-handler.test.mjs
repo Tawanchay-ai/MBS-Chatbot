@@ -240,12 +240,13 @@ describe('document route', () => {
     assert.equal(answerCalls().length, 1);
   });
 
-  test('handbook failure (500) counts as no evidence; quota (429) / overload (503) end as busy', async () => {
+  test('handbook failure (500) is a "server" error, not "not found"; quota (429) / overload (503) end as busy', async () => {
     const handler = await load({ CHAT_LOGGING: 'off' });
     state.handbookStatus = 500;
-    const soft = await ask(handler, { question: 'ค่าเทอมเท่าไร' });
-    assert.equal(text(soft), ABSTAIN_TEXT);
-    assert.ok(!types(soft).includes('error'));
+    const failed = await ask(handler, { question: 'ค่าเทอมเท่าไร' });
+    assert.ok(!text(failed).includes(ABSTAIN_TEXT));
+    assert.deepEqual(failed.events.at(-1), { type: 'error', code: 'server' });
+    assert.ok(!failed.body.includes('db secret'));
     // embedding provider quota
     const handler2 = await load({ CHAT_LOGGING: 'off' });
     const prev = globalThis.fetch;
@@ -362,17 +363,30 @@ describe('structured (api) routes', () => {
     } finally { globalThis.fetch = prev; }
   });
 
-  test('database error is swallowed as "no evidence", not surfaced', async () => {
-    const handler = await load({ CHAT_LOGGING: 'off' });
+  test('database error with nothing else found is a "server" error (logged), not "not found"', async () => {
+    const handler = await load();
     state.router = { route: 'api', api_backend: 'program', api_filters: {} };
     state.docs = [];
     const prev = globalThis.fetch;
     globalThis.fetch = async (url, init) => (String(url).includes('/rest/v1/programs') ? json(500, { message: 'pg internals' }) : prev(url, init));
     try {
       const res = await ask(handler, { question: 'มีสาขาอะไรบ้าง' });
-      assert.equal(text(res), ABSTAIN_TEXT);
+      assert.ok(!text(res).includes(ABSTAIN_TEXT));
+      assert.deepEqual(res.events.at(-1), { type: 'error', code: 'server' });
       assert.ok(!res.body.includes('pg internals'));
+      const [log] = logCalls();
+      assert.equal(log.body.p_route, 'error');
+      assert.match(log.body.p_error, /^server: search failed/);
     } finally { globalThis.fetch = prev; }
+  });
+
+  test('one source failing does not block an answer the other source can give', async () => {
+    const handler = await load({ CHAT_LOGGING: 'off' });
+    state.router = { route: 'hybrid', doc_query: 'เปิดเรียน', api_backend: 'calendar', api_filters: {} };
+    state.handbookStatus = 500;
+    const res = await ask(handler, { question: 'เปิดเรียนวันไหน' });
+    assert.equal(types(res).at(-1), 'done');
+    assert.equal(answerCalls().length, 1);
   });
 
   test('unknown api_backend from the Router falls back to the document route', async () => {

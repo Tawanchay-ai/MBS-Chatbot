@@ -60,6 +60,14 @@ describe('textToHTML: links', () => {
     assert.match(html, /<a href="http:\/\/example\.org" target="_blank"/);
   });
 
+  test('a URL in quotes stops at the closing quote', () => {
+    for (const [q1, q2] of [['"', '"'], ["'", "'"], ['“', '”'], ['(', ')'], ['<', '>']]) {
+      const html = textToHTML(`สมัครที่ ${q1}https://example.com/apply?a=1&b=2${q2} ได้เลย`);
+      const href = html.match(/<a href="([^"]*)"/)[1];
+      assert.equal(href, 'https://example.com/apply?a=1&amp;b=2', `${q1}...${q2}`);
+    }
+  });
+
   test('trailing punctuation is left outside the link', () => {
     const html = textToHTML('เว็บ https://example.com/x.');
     assert.match(html, /<a href="https:\/\/example\.com\/x" [^>]*>https:\/\/example\.com\/x<\/a>\./);
