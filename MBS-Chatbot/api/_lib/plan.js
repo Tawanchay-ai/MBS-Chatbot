@@ -52,7 +52,8 @@ function splitTerm(filters) {
 
 // Students call general-education courses "จีอี" or "GE"; the handbook and course data say "ศึกษาทั่วไป".
 // Used on the handbook search phrase and the course filters, in case the Router keeps the slang.
-const GE_SLANG = /จีอี|เจนเอ็ด|\bgen ?ed\b|\bge\b/gi;
+// จีอี, จี.อี., จี อี, เจนเอ็ด, เจ็นเอ็ด, GE, G.E., Ge, Gen Ed, general education (not "get", "German", "general")
+const GE_SLANG = /จี\.?\s?อี\.?|เจ็?นเอ็ด|\bgen(?:eral)? ?ed(?:ucation)?\b|\bg\.?e\.?(?![a-z])/gi;
 function generalEd(value) {
   return String(value).replace(GE_SLANG, ' ศึกษาทั่วไป ').replace(/\s+/g, ' ').trim();
 }

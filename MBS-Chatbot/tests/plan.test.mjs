@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { BACKENDS, buildApiPath, planQuestion, searchTerms, evidenceGate } from '../api/_lib/plan.js';
-import { ROUTER_SYSTEM } from '../api/_lib/prompts.js';
+import { ROUTER_SYSTEM, answerSystem } from '../api/_lib/prompts.js';
 import { TABLES } from '../api/_lib/admin-tables.js';
 
 const qs = path => Object.fromEntries(path.split('?')[1].split('&').map(p => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)]));
@@ -265,6 +265,19 @@ describe('GE slang in the handbook search phrase', () => {
     assert.ok(searchTerms(plan.docQuery).includes('ศึกษาทั่วไป'));
     // also when the Router's reply could not be read and the question itself is searched
     assert.equal(planQuestion('???', 'วิชา GE ลงยังไง').docQuery, 'วิชา ศึกษาทั่วไป ลงยังไง');
+  });
+
+  test('other ways of writing GE are read as ศึกษาทั่วไป too', () => {
+    for (const q of ['วิชาGEมีอะไร', 'วิชา Ge มีอะไร', 'วิชา G.E. มีอะไร', 'วิชา จี.อี. มีอะไร', 'วิชา จี อี มีอะไร',
+      'วิชา general education มีอะไร', 'วิชา Gen Ed มีอะไร', 'วิชาเจ็นเอ็ดมีอะไร', 'วิชาเจนเอ็ดมีอะไร']) {
+      assert.match(planQuestion('???', q).docQuery, /^วิชา ?ศึกษาทั่วไป ?มีอะไร$/, q);
+    }
+    // words that only contain the letters are left alone
+    assert.equal(planQuestion('???', 'German get general').docQuery, 'German get general');
+  });
+
+  test('the answering AI is told that GE means ศึกษาทั่วไป, so evidence about ศึกษาทั่วไป answers a GE question', () => {
+    assert.match(answerSystem('x'), /GE[^\n]*ศึกษาทั่วไป/);
   });
 });
 
