@@ -83,6 +83,17 @@ export async function authToken(grantType, body) {
   return parse(res, `auth ${grantType}`);
 }
 
+// Supabase Auth: ends this login (scope=local: this browser only), so its refresh token can no longer be used.
+export async function authLogout(token) {
+  const url = process.env.SUPABASE_URL;
+  if (!url) throw new Error('Missing environment variable SUPABASE_URL');
+  const res = await fetch(`${url.replace(/\/$/, '')}/auth/v1/logout?scope=local`, {
+    method: 'POST',
+    headers: { apikey: process.env.SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
+  });
+  return parse(res, 'auth logout');
+}
+
 export async function userRequest(token, path, { method = 'GET', body, prefer } = {}) {
   const key = process.env.SUPABASE_ANON_KEY;
   if (!key) throw new Error('Missing environment variable SUPABASE_ANON_KEY');

@@ -159,3 +159,24 @@ describe('chat page when an answer fails', { skip }, () => {
     } finally { await page.close(); }
   });
 });
+
+describe('chat history', { skip }, () => {
+  test('a chat deleted while its answer is still coming in stays deleted', async () => {
+    const page = await openChat();
+    try {
+      await askQ(page, 'สั้น');
+      await finished(page);
+      const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('mbs-chat-history-v1') || '[]').length);
+      assert.equal(await saved(), 1);
+      await askQ(page, 'ยาว');
+      await paragraphs(page, 3);
+      await page.evaluate(() => document.querySelector('[data-del-chat]').click());
+      assert.equal(await saved(), 0, 'deleted at once');
+      // The answer stops and a new, empty chat opens.
+      await page.waitForFunction(() => !document.querySelector('#chat .msg.user'));
+      await page.waitForTimeout(200);
+      assert.equal(await saved(), 0, 'not saved back when the answer ends');
+      assert.equal(await page.getAttribute('#send', 'aria-label'), 'ส่งคำถาม');
+    } finally { await page.close(); }
+  });
+});

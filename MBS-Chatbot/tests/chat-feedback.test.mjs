@@ -102,3 +102,21 @@ describe('POST /api/feedback', () => {
     assert.deepEqual(r.json, { error: 'server' });
   });
 });
+
+describe('rate limit', () => {
+  test('more than 30 votes a minute from one address -> 429 busy, no database call; other addresses unaffected', async () => {
+    const ip = '7.7.7.7';
+    for (let i = 0; i < 30; i++) assert.equal((await call({ id: ID, value: 1 }, { ip })).status, 200, `vote ${i + 1}`);
+    const before = calls.length;
+    const over = await call({ id: ID, value: 1 }, { ip });
+    assert.equal(over.status, 429);
+    assert.deepEqual(over.json, { error: 'busy' });
+    assert.equal(calls.length, before);
+    assert.equal((await call({ id: ID, value: 1 }, { ip: '8.8.8.8' })).status, 200);
+  });
+  test('invalid requests are rejected before they count', async () => {
+    const ip = '6.6.6.6';
+    for (let i = 0; i < 40; i++) await call({ id: 'bad', value: 1 }, { ip });
+    assert.equal((await call({ id: ID, value: 1 }, { ip })).status, 200);
+  });
+});

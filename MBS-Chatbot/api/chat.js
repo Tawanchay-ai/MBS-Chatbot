@@ -10,7 +10,7 @@ import { chatJSON, chatStream, embed } from './_lib/llm.js';
 import { searchHandbook, queryTable, rpc } from './_lib/supabase.js';
 import { planQuestion, searchTerms, buildApiPath, evidenceGate } from './_lib/plan.js';
 import { ROUTER_SYSTEM, answerSystem, ABSTAIN_TEXT, CHAT_REPLIES, quickChatKind } from './_lib/prompts.js';
-import { jsonBody, clientIp } from './_lib/http.js';
+import { jsonBody, clientIp, rateLimiter } from './_lib/http.js';
 
 const MAX_QUESTION = 500;
 const MAX_HISTORY = 4;
@@ -21,16 +21,8 @@ const LOGGING = process.env.CHAT_LOGGING !== 'off';
 // Stopping a little earlier still tells the user and logs where the time went.
 const TIMEOUT_MS = (Number(process.env.CHAT_TIMEOUT_SEC) || 50) * 1000;
 
-// Best-effort per-IP limit. Each serverless instance keeps its own counter.
-const hits = new Map();
-function limited(ip) {
-  const now = Date.now();
-  const recent = (hits.get(ip) || []).filter(t => now - t < 60_000);
-  recent.push(now);
-  hits.set(ip, recent);
-  if (hits.size > 5000) hits.clear();
-  return recent.length > RATE_LIMIT;
-}
+// Best-effort per-IP limit (each serverless instance keeps its own counts; see rateLimiter).
+const limited = rateLimiter({ limit: RATE_LIMIT });
 
 // ---------- Cache for repeated questions (saves AI quota and time) ----------
 // planCache:   question → Router plan        (only for questions without chat history)

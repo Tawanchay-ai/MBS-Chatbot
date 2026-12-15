@@ -62,9 +62,13 @@
     input.focus();
   }
 
+  // Deleting the open chat while its answer is still coming in stops the answer; when it ends, a new chat
+  // starts instead of the answer saving the deleted chat back.
+  let deleteOpenChat = false;
   function deleteChat(id) {
     storeChats(loadChats().filter(c => c.id !== id));
-    if (id === chatId && !busy) seed(); else renderHistory();
+    if (id === chatId && busy) { deleteOpenChat = true; if (controller) controller.abort(); renderHistory(); }
+    else if (id === chatId) seed(); else renderHistory();
     toast('ลบแชทแล้ว');
   }
 
@@ -487,6 +491,7 @@
     controller = null;
     busy = false;
     updateSend();
+    if (deleteOpenChat) { deleteOpenChat = false; seed(); return; }
     render('follow');
     if (next && next.role === 'bot') saveChat();
   }

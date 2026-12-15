@@ -1,7 +1,10 @@
 // POST /api/feedback  { id: "<chat_logs uuid>", value: 1 | -1 | 0 }
 // Records 👍 (1), 👎 (-1) or clears the vote (0) for one answer.
 import { rpc } from './_lib/supabase.js';
-import { jsonBody } from './_lib/http.js';
+import { jsonBody, clientIp, rateLimiter } from './_lib/http.js';
+
+// A person votes a few times a minute at most; more is a script.
+const limited = rateLimiter({ limit: 30 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -22,6 +25,12 @@ export default async function handler(req, res) {
   if (!UUID.test(id) || ![1, -1, 0].includes(value)) {
     res.statusCode = 400;
     res.end(JSON.stringify({ error: 'invalid' }));
+    return;
+  }
+
+  if (limited(clientIp(req))) {
+    res.statusCode = 429;
+    res.end(JSON.stringify({ error: 'busy' }));
     return;
   }
 

@@ -24,6 +24,7 @@ const DATA = {
   courses: Array.from({ length: 5 }, (_, i) => ({ id: i + 1, course_code: `090010${i}`, course_name_th: `วิชาที่ ${i + 1}` })),
 };
 const exportCalls = [];
+const logoutCalls = [];
 
 function fakeAdmin(req, res) {
   let raw = '';
@@ -37,6 +38,7 @@ function fakeAdmin(req, res) {
       case 'drafts': return send(200, { drafts: [] });
       case 'docs': return send(200, { docs: [] });
       case 'rows': return send(200, { rows: DATA[body.table] || [] });
+      case 'logout': logoutCalls.push(req.headers.authorization); return send(200, { ok: true });
       case 'exportRows': {
         exportCalls.push({ table: body.table, after: body.after });
         const rows = (DATA[body.table] || []).filter(r => !body.after || r.id > body.after).slice(0, PAGE);
@@ -117,6 +119,20 @@ describe('admin page: back up every table', { skip }, () => {
       assert.match(files['README.txt'], /ช่องทางติดต่อ \(contacts\) 2 แถว/);
 
       await page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => b.textContent === 'สำรองทุกตาราง (.zip)' && !b.disabled));
+    } finally { await page.close(); }
+  });
+});
+
+describe('admin page: log out', { skip }, () => {
+  test('the log-out button revokes the login on the server and clears this tab', async () => {
+    logoutCalls.length = 0;
+    const page = await openTable('contacts');
+    try {
+      await page.locator('#logoutBtn').click();
+      await page.waitForSelector('#loginView:not([hidden])');
+      await page.waitForFunction(() => sessionStorage.getItem('mbs-admin') === null);
+      for (let i = 0; i < 50 && !logoutCalls.length; i++) await new Promise(r => setTimeout(r, 20));
+      assert.deepEqual(logoutCalls, ['Bearer test-token']);
     } finally { await page.close(); }
   });
 });

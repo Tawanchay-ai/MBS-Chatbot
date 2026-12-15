@@ -159,6 +159,26 @@ describe('input validation (before any network call)', () => {
     assert.match(big.json.message, /20 MB/);
     assert.equal(calls.length, 0);
   });
+  test('draftRun: a PDF too big for the AI fails with a clear message, without calling the AI', async () => {
+    const row = { id: 5, status: 'reading', pdf_name: 'big.pdf', pdf_path: '2026-01-01/123e4567-e89b-42d3-a456-426614174000.pdf', created_at: new Date().toISOString() };
+    let saved;
+    responder = (url, init) => {
+      if (url.includes('/storage/v1/object/authenticated/')) {
+        const big = Buffer.alloc(14 * 1024 * 1024 + 1, 0x20);
+        big.write('%PDF-');
+        return new Response(big, { status: 200 });
+      }
+      if (url.includes('handbook_drafts') && (init.method || 'GET') === 'GET') return json(200, [row]);
+      if (url.includes('handbook_drafts') && init.method === 'PATCH') { saved = JSON.parse(init.body); return json(200, [{ ...row, ...saved }]); }
+      throw new Error(`unexpected fetch ${url}`);
+    };
+    const r = await call({ action: 'draftRun', id: 5 });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.draft.status, 'failed');
+    assert.match(r.json.draft.error, /14 MB/);
+    assert.equal(saved.status, 'failed');
+    assert.ok(!calls.some(c => /openai|googleapis/.test(c.url)), 'AI must not be called');
+  });
   test('draftCreate / pdfAttach reject paths that are not uploaded PDFs', async () => {
     for (const path of ['', '../x.pdf', '2026-01-01/not-a-uuid.pdf', '2026-01-01/' + 'a'.repeat(36) + '.exe']) {
       assert.equal((await call({ action: 'draftCreate', path })).status, 400, path);
@@ -331,5 +351,29 @@ describe('with stubbed Supabase', () => {
     assert.equal((await call({ action: 'saveDoc', slug: 'a', content: 'x', searchable: false })).status, 409);
     responder = () => json(409, { code: '23505', message: 'dup' });
     assert.equal((await call({ action: 'saveDoc', slug: 'a', content: 'x', searchable: false })).status, 400);
+  });
+});
+
+describe('logout', () => {
+  test('revokes the login at Supabase Auth with the bearer token', async () => {
+    responder = () => new Response(null, { status: 204 });
+    const r = await call({ action: 'logout' }, { token: 'tok-123' });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json, { ok: true });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'https://stub.supabase.test/auth/v1/logout?scope=local');
+    assert.equal(calls[0].method, 'POST');
+    assert.equal(calls[0].headers.Authorization, 'Bearer tok-123');
+  });
+  test('an expired or already revoked token still logs out (nothing left to revoke)', async () => {
+    responder = () => json(401, { message: 'invalid JWT' });
+    const r = await call({ action: 'logout' }, { token: 'old' });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json, { ok: true });
+  });
+  test('without a token: 401 before any network call', async () => {
+    const r = await call({ action: 'logout' }, { token: '' });
+    assert.equal(r.status, 401);
+    assert.equal(calls.length, 0);
   });
 });

@@ -4,6 +4,7 @@
 //
 //   login    { email, password }            → { access_token, refresh_token, expires_at, email }
 //   refresh  { refresh_token }              → same as login
+//   logout                                  → { ok }       revokes this login's refresh token at Supabase
 //   schema                                  → { tables }   labels and fields for the forms
 //   rows     { table }                      → { rows }
 //   insert   { table, row }                 → { row }
@@ -27,32 +28,26 @@
 //   pdfAttach { id, path, name }            → { doc }      link an uploaded PDF to a document as its source
 //   pdfView   { id }                        → { url }      one-hour link to a document's source PDF
 // PDFs left unlinked for over a day (unsaved drafts, replaced files, deleted documents) are removed on the next upload.
-import { authToken, userRequest, SupabaseError, storageUploadUrl, storageViewUrl, storageDownload, storageDelete } from './_lib/supabase.js';
+import { authToken, authLogout, userRequest, SupabaseError, storageUploadUrl, storageViewUrl, storageDownload, storageDelete } from './_lib/supabase.js';
 import { TABLES, cleanRow, cleanSlug, InputError } from './_lib/admin-tables.js';
 import { embed, providerInfo, readPdf } from './_lib/llm.js';
 import { PDF_DRAFT_SYSTEM, pdfDraftPrompt } from './_lib/prompts.js';
 import { randomUUID } from 'node:crypto';
-import { jsonBody, clientIp } from './_lib/http.js';
+import { jsonBody, clientIp, rateLimiter } from './_lib/http.js';
 import { chunkDoc, docTitle, PLACEHOLDER } from '../js/handbook-chunks.js';
 
 const MAX_DOC = 200_000;
 const PDF_BUCKET = 'handbook-sources';
 const MAX_PDF = 20 * 1024 * 1024;  // also enforced by the bucket (supabase/admin.sql)
+// The AI reads a PDF sent inline as base64 (a third larger); Gemini takes at most 20 MB per request.
+const MAX_AI_PDF = 14 * 1024 * 1024;
 const PDF_PATH = /^\d{4}-\d{2}-\d{2}\/[0-9a-f-]{36}\.pdf$/;
 const LOGIN_LIMIT = 10;  // attempts per minute per IP
 const EXPORT_PAGE = 500;  // rows per exportRows call: the largest table (courses) stays well under Vercel's 4.5 MB response limit
 // The answer prompt tells the AI to say "ไม่พบข้อมูล" when the evidence does not answer the question.
 const NOT_FOUND = '*ไม่พบข้อมูล*';
 
-const attempts = new Map();
-function tooManyLogins(ip) {
-  const now = Date.now();
-  const recent = (attempts.get(ip) || []).filter(t => now - t < 60_000);
-  recent.push(now);
-  attempts.set(ip, recent);
-  if (attempts.size > 5000) attempts.clear();
-  return recent.length > LOGIN_LIMIT;
-}
+const tooManyLogins = rateLimiter({ limit: LOGIN_LIMIT });
 
 class HttpError extends Error {
   constructor(status, code, message) {
@@ -100,6 +95,16 @@ const ACTIONS = {
       }
       throw err;
     }
+  },
+
+  async logout(token) {
+    try {
+      await authLogout(token);
+    } catch (err) {
+      // An expired or already revoked login has nothing left to revoke.
+      if (!(err instanceof SupabaseError && (err.status === 401 || err.status === 403))) throw err;
+    }
+    return { ok: true };
   },
 
   async refresh(_, body) {
@@ -283,6 +288,7 @@ const ACTIONS = {
     try {
       const file = await storageDownload(token, PDF_BUCKET, row.pdf_path);
       if (file.subarray(0, 5).toString('latin1') !== '%PDF-') throw new InputError('ไฟล์นี้ไม่ใช่ PDF');
+      if (file.length > MAX_AI_PDF) throw new InputError('ไฟล์ใหญ่เกิน 14 MB AI อ่านไม่ได้ แบ่งไฟล์หรือบีบอัดก่อน');
       const today = new Date().toLocaleDateString('th-TH', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Bangkok' });
       let text = await readPdf(PDF_DRAFT_SYSTEM, pdfDraftPrompt({ filename: row.pdf_name, today, hint: row.hint }), file.toString('base64'), row.pdf_name);
       text = String(text || '').replace(/^```(?:markdown|md)?\s*\n/i, '').replace(/\n```\s*$/, '').trim();

@@ -35,11 +35,16 @@ export function createServer() {
       return apiHandler(req, res);
     }
     // Static files (never serve server code or secrets)
-    let rel = decodeURIComponent(url.pathname);
+    const notFound = () => { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not found'); };
+    let rel;
+    try { rel = decodeURIComponent(url.pathname); } catch { return notFound(); }   // broken %-escape
     if (rel.endsWith('/') || rel === '/kiosk') rel = rel === '/kiosk' ? '/index.html' : `${rel}index.html`;
     if (rel === '/admin') rel = '/admin.html';  // Vercel does this with cleanUrls
     const file = path.join(ROOT, rel);
-    const blocked = !file.startsWith(ROOT) || /[\\/](api|scripts)[\\/]|[\\/]\.env/.test(file.slice(ROOT.length));
+    // Inside ROOT only (an encoded ".." is decoded above), and never server code or secrets.
+    const inside = path.relative(ROOT, file);
+    const blocked = !inside || inside.startsWith('..') || path.isAbsolute(inside)
+      || /(^|[\\/])(api|scripts)[\\/]|(^|[\\/])\.env/.test(inside);
     try {
       if (blocked) throw new Error('blocked');
       const info = await stat(file);
@@ -47,8 +52,7 @@ export function createServer() {
       res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
       res.end(await readFile(file));
     } catch {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Not found');
+      notFound();
     }
   });
 }

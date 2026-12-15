@@ -145,6 +145,8 @@ $('#loginForm').addEventListener('submit', async e => {
 
 $('#logoutBtn').addEventListener('click', async () => {
   if (dirty && !(await confirmBox('มีข้อความที่ยังไม่ได้บันทึก ออกจากระบบเลยไหม', 'ออกโดยไม่บันทึก'))) return;
+  // Revoke the login on the server too (its token is read before signOut clears it); this tab signs out either way.
+  call('logout', {}, true).catch(() => {});
   signOut();
 });
 
@@ -256,7 +258,7 @@ async function renderTable(name) {
 
   content.replaceChildren(
     el('div', { class: 'page-head' },
-      el('div', {}, el('h1', { text: spec.label }), el('p', { text: `${TABLE_HELP[name] || ''} · ${rows.length} แถว · แก้แล้วแชตบอตใช้ข้อมูลใหม่ทันที` })),
+      el('div', {}, el('h1', { text: spec.label }), el('p', { text: `${TABLE_HELP[name] || ''} · ${rows.length} แถว · แก้แล้วแชตบอตใช้ข้อมูลใหม่ภายใน 10 นาที` })),
       el('div', { class: 'toolbar' }, search,
         el('button', {
           class: 'btn', type: 'button', text: BACKUP_LABEL, onclick: e => exportTables(e.currentTarget),
@@ -306,7 +308,7 @@ function editRow(name, row, done) {
       if (row) await call('update', { table: name, id: row.id, row: values });
       else await call('insert', { table: name, row: values });
       dlg.close();
-      toast('บันทึกแล้ว แชตบอตใช้ข้อมูลใหม่ทันที');
+      toast('บันทึกแล้ว แชตบอตใช้ข้อมูลใหม่ภายใน 10 นาที');
       done();
     } catch (err) {
       $('#rowError').textContent = err.message;
@@ -553,7 +555,7 @@ async function renderHandbook(openId) {
     el('div', { class: 'page-head' },
       el('div', {},
         el('h1', { text: 'คู่มือการเรียน' }),
-        el('p', { text: `ข้อมูลหลักที่แชตบอตใช้ตอบ ${docs.length} เรื่อง กดบันทึกแล้วระบบสร้างดัชนีค้นหาให้อัตโนมัติ แชตบอตใช้ข้อมูลใหม่ทันที` })),
+        el('p', { text: `ข้อมูลหลักที่แชตบอตใช้ตอบ ${docs.length} เรื่อง กดบันทึกแล้วระบบสร้างดัชนีค้นหาให้อัตโนมัติ แชตบอตใช้ข้อมูลใหม่ภายใน 10 นาที` })),
       el('div', { class: 'toolbar' },
         el('button', { class: 'btn', type: 'button', text: 'ดาวน์โหลดทั้งหมด (.zip)', onclick: exportAll }),
         el('button', { class: 'btn', type: 'button', text: 'สร้างจาก PDF', onclick: openPdfDialog }),
@@ -674,7 +676,7 @@ function drawEditor(box, redrawList) {
         }
       }
       toast(res.doc.searchable
-        ? `บันทึกแล้ว ${res.chunks} หัวข้อ (สร้างดัชนีใหม่ ${res.embedded} หัวข้อ) แชตบอตใช้ข้อมูลใหม่ทันที`
+        ? `บันทึกแล้ว ${res.chunks} หัวข้อ (สร้างดัชนีใหม่ ${res.embedded} หัวข้อ) แชตบอตใช้ข้อมูลใหม่ภายใน 10 นาที`
         : 'บันทึกแล้ว (ไม่ใช้ตอบ)');
       if (isNew) location.hash = `#/handbook/${res.doc.id}`;
       else renderHandbook(String(res.doc.id));
@@ -917,7 +919,8 @@ $('#pdfStart').addEventListener('click', async () => {
   const err = $('#pdfError');
   err.hidden = true;
   if (!file) { err.textContent = 'เลือกไฟล์ PDF ก่อน'; err.hidden = false; return; }
-  if (file.size > 20 * 1024 * 1024) { err.textContent = 'ไฟล์ใหญ่เกิน 20 MB'; err.hidden = false; return; }
+  // The AI reads at most 14 MB (MAX_AI_PDF in api/admin.js); a source PDF attached to a document may be 20 MB.
+  if (file.size > 14 * 1024 * 1024) { err.textContent = 'ไฟล์ใหญ่เกิน 14 MB AI อ่านไม่ได้ แบ่งไฟล์หรือบีบอัดก่อน'; err.hidden = false; return; }
   const step = (name, state) => { document.querySelector(`#pdfSteps li[data-step="${name}"]`).className = state; };
   pdfBusy = true;
   $('#pdfStart').disabled = true;
